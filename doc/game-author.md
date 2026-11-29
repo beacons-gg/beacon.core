@@ -40,15 +40,15 @@ You compose rooms from these ops and say what they mean through policy. A new op
 release, advertised by the servers that have it (section 5.5). The table is `HANDLERS` in
 `@beaconsgg/policy-engine`, which is the definition.
 
-| Op           | Params             | What it does                                                                                                                                                         | Live change     |
-| ------------ | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| `add`        | `{ item }`         | Put a signed item into `contents` with no owner (up for grabs). Checks capacity, provenance and `accept`.                                                            | `itemAdded`     |
-| `take`       | `{ item: unique }` | Remove an item from `contents` and make the actor its owner, atomically. `gone` if someone got there first, `empty` if there is nothing.                             | `itemRemoved`   |
-| `list`       | `{}`               | Return `contents`. Read-only: no version bump, no broadcast.                                                                                                         | none            |
-| `contribute` | `{ item }`         | Put a signed item into `contents` that stays owned by the actor, and record the actor as a contributor. Checks capacity, `maxContributors`, provenance and `accept`. | `itemAdded`     |
-| `claim`      | `{}`               | Once per contributor: return the items that actor contributed. They stay in `contents`, so every claimant sees the same frozen set.                                  | `itemClaimed`   |
-| `collect`    | `{}`               | Does nothing itself. Exists to trigger `grant` rules (section 3.4), repeatably.                                                                                      | none            |
-| `react`      | `{ target, kind }` | Append a small gesture to the room's `reactions` ledger. One per player per target; `target` must be an item in the room or a contributor's DID.                     | `reactionAdded` |
+| Op           | Params             | What it does                                                                                                                                                                                   | Live change                          |
+| ------------ | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `add`        | `{ item }`         | Put a signed item into `contents` with no owner (up for grabs). Checks capacity, provenance and `accept`.                                                                                      | `itemAdded`                          |
+| `take`       | `{ item: unique }` | Remove an item from `contents` and make the actor its owner, atomically. `gone` if someone got there first, `empty` if there is nothing.                                                       | `itemRemoved`                        |
+| `list`       | `{}`               | Return `contents`. Read-only: no version bump, no broadcast.                                                                                                                                   | none                                 |
+| `contribute` | `{ item }`         | Put a signed item into `contents` that stays owned by the actor, and record the actor as a contributor. Checks capacity, `maxContributors`, provenance and `accept`.                           | `itemAdded`                          |
+| `claim`      | `{}`               | Once per contributor: return the items that actor contributed. They stay in `contents`, so every claimant sees the same frozen set.                                                            | `itemClaimed`                        |
+| `collect`    | `{}`               | Does nothing itself. Exists to trigger `grant` rules (section 3.4), repeatably.                                                                                                                | none                                 |
+| `react`      | `{ target, kind }` | Append a small gesture to the room's `reactions` ledger. One per player per target; `target` must be an item in the room or a contributor's DID. With `ops.react.ttl` a repeat refreshes `at`. | `reactionAdded`, `reactionRefreshed` |
 
 **Every item op names its param `item`**, whatever your game calls the thing. `add` and
 `contribute` carry the whole signed item, while `take`'s `item` is the item's `unique`.
@@ -129,7 +129,12 @@ The table follows `policySchema` in `@beaconsgg/protocol-types`, which is the de
 - an explicit list of account DIDs.
 
 When `phase` is present the room must be in that phase for the op. `max` bounds an op's own ledger
-(today only `react`'s), at most 500. `games` opens the op to other games (section 5.6): a list of
+(today only `react`'s), at most 500. `ttl` makes that ledger's entries expire, as a duration such as
+`"10m"`. An expired entry no longer counts and frees its slot under `max`, and the next write drops
+it. A repeat of the same kind refreshes the entry's `at` and sends `reactionRefreshed`, which keeps
+the entry's `unique`. A server advertises `policy:ops.ttl` when it takes the field, so check
+`unsupportedPolicyFeatures` before you place a room with one. Drop expired entries when you read a
+room: nothing expires between writes. `games` opens the op to other games (section 5.6): a list of
 slugs, or `["*"]` for every game. Without `games` only your own game may run the op.
 
 ### 3.2 Lifecycle and derived values

@@ -28,6 +28,9 @@ export const roomChangeSchema = z.discriminatedUnion("type", [
   // `by` left a reaction on something in the room (beacon.server `doc/spec/room-operation.md`
   // §9.6). The whole record rides along, so a watcher renders it without re-reading the room.
   z.object({ type: z.literal("reactionAdded"), reaction: reactionSchema }),
+  // A repeat `react` refreshed a reaction in a room whose policy sets `ops.react.ttl`. The record
+  // keeps its `unique`, with the new `at`: a watcher replaces the entry with that `unique`.
+  z.object({ type: z.literal("reactionRefreshed"), reaction: reactionSchema }),
   z.object({ type: z.literal("closed") }), // tombstone
 ]);
 /**
@@ -42,6 +45,9 @@ export const roomChangeSchema = z.discriminatedUnion("type", [
  * - `phaseChanged`: the room entered `phase`.
  * - `derivedUpdated`: the room's derived values are now `derived`.
  * - `reactionAdded`: a player left `reaction`.
+ * - `reactionRefreshed`: a player repeated a reaction in a room whose policy sets `ops.react.ttl`.
+ *   `reaction` keeps its `unique` and carries the new `at`, so replace the entry with that
+ *   `unique`. A server before `ttl` never sends this change.
  * - `closed`: the room has closed.
  */
 export type RoomChange = z.infer<typeof roomChangeSchema>;
