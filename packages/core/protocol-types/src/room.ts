@@ -136,6 +136,10 @@ export const opRuleSchema = z
     // ("this room has taken all the reactions it holds", which is not what happened). "No reactions
     // here" is already spelled by omitting `ops.react`, and that answers `denied` accurately.
     max: z.number().int().positive().optional(),
+    // How long each entry of this op's ledger counts, for the same ledger ops as `max`. An entry
+    // older than this is expired: it no longer counts, a repeat refreshes its time, and the next
+    // write of the ledger prunes it. Absent = entries never expire, the behavior before `ttl`.
+    ttl: durationSchema.optional(),
   })
   .strict();
 /**
@@ -150,6 +154,12 @@ export const opRuleSchema = z
  * - `max`: for an op that keeps a ledger in room state, such as `react`, the most entries the
  *   ledger may hold. A positive integer. Absent means the server's own ceiling. A server refuses a
  *   `max` above its ceiling and a `max` on an op that keeps no ledger.
+ * - `ttl`: for an op that keeps a ledger, how long each entry counts, as a duration such as `"10m"`
+ *   (see {@link parseDuration}). An entry whose `at` is `ttl` or more in the past is expired. For
+ *   `react`, a repeat of the same kind on the same target refreshes an entry's `at`, and the next
+ *   `react` drops expired entries, which frees their slots under `max`. Absent means entries never
+ *   expire. A server that accepts `ttl` advertises `policy:ops.ttl`, and a server refuses a `ttl`
+ *   on an op that keeps no ledger.
  */
 export type OpRule = z.infer<typeof opRuleSchema>;
 

@@ -62,12 +62,19 @@ describe("policyMarkers", () => {
       "policy:onEmpty.archive",
       "policy:ops.games",
       "policy:ops.role.friends",
+      "policy:ops.ttl",
     ]);
   });
 
-  it("advertises `ops.games`, the first addition, as one marker a client can parse", () => {
+  it("advertises `ops.games` and `ops.ttl`, each as one marker a client can parse", () => {
     // `"*"` must not surface as a value feature: `policy:ops.games.*` is outside the marker charset.
-    expect(policyMarkers()).toEqual(["policy:ops.games"]);
+    expect(policyMarkers().sort()).toEqual(["policy:ops.games", "policy:ops.ttl"]);
+  });
+
+  it("reports `ops.ttl` to a client whose server doesn't advertise it", () => {
+    const policy = { ops: { react: { role: "public", ttl: "10m" } } };
+    expect(unsupportedPolicyFeatures(["policy:ops.games"], policy)).toEqual(["ops.ttl"]);
+    expect(unsupportedPolicyFeatures(["policy:ops.ttl"], policy)).toEqual([]);
   });
 });
 

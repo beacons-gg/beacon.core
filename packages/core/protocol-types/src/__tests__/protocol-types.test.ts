@@ -10,6 +10,7 @@ import {
   globalIdSchema,
   levelsSchema,
   mapDeltaSchema,
+  roomChangeSchema,
   MAX_GAME_SLUG_LEN,
   MAX_PROFILE_BYTES,
   MAX_SCOUT_CONFIG_BYTES,
@@ -666,5 +667,24 @@ describe("the reaction wire (beacon.server room-operation §9.6)", () => {
     expect(opRuleSchema.safeParse({ role: "contributor", max: 0 }).success).toBe(false);
     expect(opRuleSchema.safeParse({ role: "contributor", max: -1 }).success).toBe(false);
     expect(opRuleSchema.safeParse({ role: "contributor", max: 1.5 }).success).toBe(false);
+  });
+
+  it("opRule.ttl is an optional policy duration", () => {
+    expect(opRuleSchema.safeParse({ role: "public", ttl: "10m" }).success).toBe(true);
+    expect(opRuleSchema.safeParse({ role: "public", max: 200, ttl: "45s" }).success).toBe(true);
+    for (const ttl of ["0m", "10", "10 m", "1w", 600, "3651d"])
+      expect(opRuleSchema.safeParse({ role: "public", ttl }).success, String(ttl)).toBe(false);
+  });
+
+  it("a reactionRefreshed change carries the whole reaction", () => {
+    const reaction = {
+      unique: "01K52A7Q3V9M8XH2B6T4R0N1ZE",
+      by: "did:key:z6MkkP2KwSLsFRvob7BvvHW1HS689YhD4bRofDGH541P3CN9",
+      at: 1_790_000_000,
+      target: "01K52A7Q3V9M8XH2B6T4R0N1ZF",
+      kind: "here",
+    };
+    expect(roomChangeSchema.safeParse({ type: "reactionRefreshed", reaction }).success).toBe(true);
+    expect(roomChangeSchema.safeParse({ type: "reactionRefreshed" }).success).toBe(false);
   });
 });
