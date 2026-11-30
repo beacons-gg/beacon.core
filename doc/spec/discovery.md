@@ -180,9 +180,9 @@ GET /discovery?cells=9q5cs,9q5ct,9q5cw&types=bag,scout&games=example-game
 - `phase`: a lifecycle room's stored phase;
 - `media`: the room's preview thumbnail, when the room has one.
 
-The stored phase is the last one the server's tick wrote, so it lags the clock
-(`doc/game-author.md` section 3.2). A summary carries no `placedBy`, `name`, policy or state.
-Resolve the room for those.
+The stored phase is the last one the server's tick wrote, so it lags the clock ([game-author section
+3.2](../game-author.md#32-lifecycle-and-derived-values)). A summary carries no `placedBy`, `name`,
+policy or state. Resolve the room for those.
 
 A room summary's `mintedBy` is for display. The policy a room's minter signed isn't in the summary,
 so a client verifies `mintedBy` after it resolves the full room. A scout's `mintedBy` covers

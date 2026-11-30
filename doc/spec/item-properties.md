@@ -161,7 +161,8 @@ condition therefore belongs in a separate predicate, such as an unlock rule's `w
 
 ### 4.4 Integers only
 
-Every value is an integer. Beacon never uses floating point in a formula:
+Every value is an integer, apart from the `true` or `false` a comparison gives. Beacon never uses
+floating point in a formula:
 
 - Integers stay within ±2^53. Implementations that compute in 64-bit floating point stay exact for
   `+`, `-` and `*`.
@@ -217,8 +218,8 @@ The `max` clamps keep the window from inverting. Scalar `max` drops an operand t
 integer, so an absurd level collapses the window rather than crashing. An unclamped sum that
 overflows makes the op fail as `invalid`, and the room is left unchanged.
 
-A grant rule's `when` is a formula too. The rule applies when the result is an integer of 1 or
-more, or `true`. A comparison such as `{ ">=": [total, goal] }` pays once `total` reaches `goal`,
+A grant rule's `when` is a formula too. The rule applies when the result is an integer of 1 or more,
+or `true`. A comparison such as `{ ">=": [{ "var": "total" }, 10] }` pays once `total` reaches 10,
 on every server since 0.3.1. Clamped arithmetic works as well: `max(0, 1 - deficit)` is 1 exactly
 when the deficit is 0.
 

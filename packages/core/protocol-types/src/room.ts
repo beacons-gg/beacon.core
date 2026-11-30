@@ -250,8 +250,8 @@ export const grantRuleSchema = z
  *
  * `when` makes the rule conditional on room state. The JSONLogic formula is evaluated over the
  * state after the op, and the rule applies when the result is an integer of at least 1, or `true`.
- * A comparison such as `{ ">=": [total, goal] }` therefore pays once `total` reaches `goal`, on
- * every server since 0.3.1. Any other result, or a formula that fails, means the rule does not
+ * A comparison such as `{ ">=": [{ "var": "total" }, 10] }` therefore pays once `total` reaches 10,
+ * on every server since 0.3.1. Any other result, or a formula that fails, means the rule does not
  * apply. Several rules with different `when` conditions let one room stage several pools.
  */
 export type GrantRule = z.infer<typeof grantRuleSchema>;

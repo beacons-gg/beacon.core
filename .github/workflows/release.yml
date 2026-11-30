@@ -150,8 +150,9 @@ jobs:
             npm dist-tag add "$spec" latest --registry "$REGISTRY"
           done
 
-      # Last, so a tag exists only for a release that shipped. The notes are the pull requests
-      # merged since the previous release (`v*`), which is the changelog.
+      # Last, so a tag exists only for a release that shipped. The notes open with a link to the
+      # site's versions page, then list the pull requests merged since the previous release (`v*`),
+      # which is the changelog.
       - name: Tag and list the release
         env:
           GH_TOKEN: ${{ github.token }}
