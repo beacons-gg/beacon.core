@@ -132,8 +132,9 @@ When `phase` is present the room must be in that phase for the op. `max` bounds 
 (today only `react`'s), at most 500. `ttl` makes that ledger's entries expire, as a duration such as
 `"10m"`. An expired entry no longer counts and frees its slot under `max`, and the next write drops
 it. A repeat of the same kind refreshes the entry's `at` and sends `reactionRefreshed`, which keeps
-the entry's `unique`. A server advertises `policy:ops.ttl` when it takes the field, so check
-`unsupportedPolicyFeatures` before you place a room with one. Drop expired entries when you read a
+the entry's `unique`. A server advertises `policy:ops.ttl` when it takes the
+field. Server 1.1.3 and older don't take it, so check `unsupportedPolicyFeatures` before you place
+a room with one. Drop expired entries when you read a
 room: nothing expires between writes. `games` opens the op to other games (section 5.6): a list of
 slugs, or `["*"]` for every game. Without `games` only your own game may run the op.
 
@@ -141,9 +142,12 @@ slugs, or `["*"]` for every game. Without `games` only your own game may run the
 
 A lifecycle room starts in `phases[0]` with `placedAt` stamped. The room is in phase _n_ once the
 `derived` key named by `transitions[phases[n]]` holds a time (epoch seconds) that has passed. Phases
-are checked in order. **Phases are clock-authoritative**: the op gate reads the clock and ignores the
-stored phase. An op therefore cannot slip in after a boundary even if the tick that broadcasts the
-boundary is late.
+are checked in order. **Phases are clock-authoritative**: the op gate reads the clock and ignores
+the stored phase. An op therefore cannot slip in after a boundary even if the tick that broadcasts
+the boundary is late. Placement writes the first phase into `state.phase`. After that only the tick
+moves it, so the stored phase lags the clock. A write-locked server doesn't tick at all. A room
+summary's `phase` is the same stored value. To show a phase, compute it the way the gate does: walk
+`phases` from the first and stop at the first transition whose time hasn't passed.
 
 `derived` formulas are recomputed in declaration order after every op (so one may read an earlier
 one) and at placement. The formulas are how a room's timing responds to what is in the room. **A
@@ -170,13 +174,14 @@ identically.
   `/`, `%`, `if`, string operations or iteration. This is the baseline, `BASELINE_RULE_OPERATORS` in
   `@beaconsgg/protocol-types`. The operator set is platform vocabulary like the ops: a new operator is
   a platform release, advertised as a `rule:` marker (section 5.5).
-- **Integers only.** Literals must be safe integers, and a formula whose result is not one is an
-  error. At placement that refuses the room; during an op it refuses the op `invalid`.
+- **Integers only.** Literals must be safe integers, and a `derived` formula whose result is not one
+  is an error. At placement that refuses the room; during an op it refuses the op `invalid`. A
+  grant's `when` may also give `true` (section 3.4).
 - **Aggregators fold over items by key**: `{"sum": [{"var": "contents"}, "weight"]}` adds up
   `match.levels.weight` across the room's contents. `count`, `min` and `max` work the same way. All
   four return `0` over an empty collection.
-- **Booleans are not numbers.** `+` and `*` turn a boolean into `NaN`. A condition that pays out
-  belongs in a `when` predicate and stays out of the arithmetic.
+- **Booleans are not numbers.** `+` and `*` turn a boolean into `NaN`. A comparison that pays out
+  belongs at the top of a `when` predicate and stays out of the arithmetic.
 
 `CONFORMANCE_VECTORS` in `@beaconsgg/jsonlogic-profile` is the executable definition: an
 implementation in another language is conformant when it produces every vector's expected output.
@@ -184,8 +189,15 @@ implementation in another language is conformant when it produces every vector's
 ### 3.4 Grants: rewards the room hands out
 
 A grant rule is `{ op, from, count, when? }`. When op `op` succeeds the acting player receives
-`count` unowned items from the state pool named `from`. If the rule has a `when` formula, the formula
-must evaluate to at least 1 over the room's state after the op. Each player draws from each pool
+`count` unowned items from the state pool named `from`. A rule with a `when` formula pays when the
+formula gives an integer of at least 1 or `true` over the room's state after the op. A comparison
+pays on every server since 0.3.1. This rule pays once the room holds a weight of 10:
+
+```json
+{ ">=": [{ "sum": [{ "var": "contents" }, "weight"] }, 10] }
+```
+
+Any other result pays nothing, and so does a formula that fails. Each player draws from each pool
 once. A grant never fails the op: if the condition does not pass or the pool is empty, the op
 succeeds and grants nothing. Granted items come back in the op result under `granted`.
 
@@ -294,6 +306,12 @@ signOpWithWallet(wallet, { op, room?, nonce, params, baseVersion?, game? }) // �
 | `GET /discovery?cells=…&types=…&games=…` | geohash cells in view; optional room types and games | `{ coveredBy, rooms, scouts }`                                                                                 |
 | `POST /scouts`                           | an envelope with `op: "report"` or `"cancel"`        | `{ ok: true, id? }` or an error (section 6.2)                                                                  |
 | `GET /server/descriptor`                 |                                                      | the signed `ServerDescriptor`                                                                                  |
+
+A placement at the id of an open room the same account placed returns the stored room with its
+current `version`. The server ignores the new policy, location and seeded items. The old policy
+wins. The request still passes the usual checks first, its own `mintedBy` included. Once
+the room closes the id is free, and a placement makes a new room. Anyone can derive an id your game
+derives, so check the policy of a room you didn't place before you play in it.
 
 **Place params** (`placeParamsSchema`) are `type`, `unique`, `mintedBy`, `location` and `policy`. The
 optional ones are `name`, `media`, `initialContents`, `initialRewards` and `initialPools`. `unique`
@@ -462,7 +480,10 @@ Several games can share a server, and the slug is how each finds its own content
 - **Check what you get back.** The slug is self-attested: another app can place a room that claims to
   be your game. The signatures on that room can be as valid as yours, because they are made with
   players' keys. Before you show a room check that its type, policy and items are ones your game
-  makes. Drop the rest (section 7).
+  makes. Drop the rest (section 7). A forger can copy all three. To trust a room, check who made it
+  against a key you trust. `placedBy` is the account that placed the room as the server records
+  it, so the field holds only on a server you trust. A `mintedBy` on the room or an item is a
+  signature. A copy on another server carries the same signature, so trust the room's server too.
 
 ## 6. Scouts
 
@@ -579,11 +600,16 @@ Scouts arrive in discovery's `scouts` list and as live `scout` and `scoutGone` m
   randomness from it, and Hermes does not provide it. Install a native-backed polyfill such as
   `react-native-get-random-values` in your entry file before anything imports `@beaconsgg/identity`.
   Never substitute `Math.random`: these are private keys.
-- **Minimum runtimes.** The packages need Node 22 or later for your build and tests. An app needs
-  React Native 0.86 (Expo SDK 57) or later ([`core-compatibility.md`](core-compatibility.md) section
-  7).
-- **Rate limits.** Every write is budgeted per account, and reactions more tightly; the operator sets
-  the budgets. An over-budget write is refused `rateLimited` (429) and succeeds later.
+- **Minimum runtimes.** The packages need Node 22 or later for your build and tests. Games also run
+  them on Bun, which no Beacon test covers. An app needs React Native 0.86 (Expo SDK 57) or later
+  ([`core-compatibility.md`](core-compatibility.md) section 7).
+- **Rate limits.** Every write counts against a budget per network address (120 a minute by
+  default), checked before the signature. Placements and room ops also count against a budget per
+  account (120 a minute), and reactions have a tighter one on top. Scouts, mail, media and place
+  proposals have account budgets of their own. The operator sets the budgets. An over-budget write
+  is refused `rateLimited` (429) with no retry time and succeeds later. A game host, a relay or a
+  game master daemon sends many players' writes from one address and shares one address budget among
+  them. Throttle on the host, and ask each operator to raise `BEACON_WRITE_RATE_LIMIT_MAX`.
 - **Fixed limits**:
   - an op's ledger holds at most 500 entries (section 3.1);
   - a transition may be at most 10 years out (section 3.2);
