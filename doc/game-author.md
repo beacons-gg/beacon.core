@@ -132,8 +132,7 @@ When `phase` is present the room must be in that phase for the op. `max` bounds 
 (today only `react`'s), at most 500. `ttl` makes that ledger's entries expire, as a duration such as
 `"10m"`. An expired entry no longer counts and frees its slot under `max`, and the next write drops
 it. A repeat of the same kind refreshes the entry's `at` and sends `reactionRefreshed`, which keeps
-the entry's `unique`. A server advertises `policy:ops.ttl` when it takes the field, so check
-`unsupportedPolicyFeatures` before you place a room with one. Drop expired entries when you read a
+the entry's `unique`. A server advertises `policy:ops.ttl` when it takes the field. Server 1.1.3 and older don't take it, so check `unsupportedPolicyFeatures` before you place a room with one. Drop expired entries when you read a
 room: nothing expires between writes. `games` opens the op to other games (section 5.6): a list of
 slugs, or `["*"]` for every game. Without `games` only your own game may run the op.
 
@@ -143,7 +142,9 @@ A lifecycle room starts in `phases[0]` with `placedAt` stamped. The room is in p
 `derived` key named by `transitions[phases[n]]` holds a time (epoch seconds) that has passed. Phases
 are checked in order. **Phases are clock-authoritative**: the op gate reads the clock and ignores the
 stored phase. An op therefore cannot slip in after a boundary even if the tick that broadcasts the
-boundary is late.
+boundary is late. Only that tick writes `state.phase`, so the stored phase lags the clock. A write-locked server doesn't tick at all. A room summary's `phase` is the same stored value. To show
+a phase, compute it the way the gate does: walk `phases` from the first and stop at the first
+transition whose time hasn't passed.
 
 `derived` formulas are recomputed in declaration order after every op (so one may read an earlier
 one) and at placement. The formulas are how a room's timing responds to what is in the room. **A
@@ -286,14 +287,14 @@ signOpWithWallet(wallet, { op, room?, nonce, params, baseVersion?, game? }) // �
 
 ### 5.2 Routes
 
-| Route                                    | Body / query                                         | Returns                                                                                                        |
-| ---------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `POST /rooms`                            | an envelope with `op: "place"`, params below         | `{ ok, id, version, room }`. Idempotent by nonce and by id; `conflict` (409) if another account placed that id |
-| `POST /rooms/:id/ops`                    | an envelope naming the op and `room: id`             | `{ ok: true, version, result? }` or an error                                                                   |
-| `GET /rooms/:id?games=…`                 | optional games filter                                | the `Room`, or `unknownRoom` (404) when no listed game owns it or may act on it                                |
-| `GET /discovery?cells=…&types=…&games=…` | geohash cells in view; optional room types and games | `{ coveredBy, rooms, scouts }`                                                                                 |
-| `POST /scouts`                           | an envelope with `op: "report"` or `"cancel"`        | `{ ok: true, id? }` or an error (section 6.2)                                                                  |
-| `GET /server/descriptor`                 |                                                      | the signed `ServerDescriptor`                                                                                  |
+| Route                                    | Body / query                                         | Returns                                                                                                                                                                                      |
+| ---------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /rooms`                            | an envelope with `op: "place"`, params below         | `{ ok, id, version, room }`. Idempotent by nonce and by id: the account that placed that id gets the stored room back and the old policy wins; `conflict` (409) if another account placed it |
+| `POST /rooms/:id/ops`                    | an envelope naming the op and `room: id`             | `{ ok: true, version, result? }` or an error                                                                                                                                                 |
+| `GET /rooms/:id?games=…`                 | optional games filter                                | the `Room`, or `unknownRoom` (404) when no listed game owns it or may act on it                                                                                                              |
+| `GET /discovery?cells=…&types=…&games=…` | geohash cells in view; optional room types and games | `{ coveredBy, rooms, scouts }`                                                                                                                                                               |
+| `POST /scouts`                           | an envelope with `op: "report"` or `"cancel"`        | `{ ok: true, id? }` or an error (section 6.2)                                                                                                                                                |
+| `GET /server/descriptor`                 |                                                      | the signed `ServerDescriptor`                                                                                                                                                                |
 
 **Place params** (`placeParamsSchema`) are `type`, `unique`, `mintedBy`, `location` and `policy`. The
 optional ones are `name`, `media`, `initialContents`, `initialRewards` and `initialPools`. `unique`
@@ -462,7 +463,7 @@ Several games can share a server, and the slug is how each finds its own content
 - **Check what you get back.** The slug is self-attested: another app can place a room that claims to
   be your game. The signatures on that room can be as valid as yours, because they are made with
   players' keys. Before you show a room check that its type, policy and items are ones your game
-  makes. Drop the rest (section 7).
+  makes. Drop the rest (section 7). A forger can copy all three. To trust a room, check who made it against a key you trust. `placedBy` is the account that placed the room, as the server records it. A `mintedBy` on the room or an item is a signature.
 
 ## 6. Scouts
 
@@ -579,11 +580,13 @@ Scouts arrive in discovery's `scouts` list and as live `scout` and `scoutGone` m
   randomness from it, and Hermes does not provide it. Install a native-backed polyfill such as
   `react-native-get-random-values` in your entry file before anything imports `@beaconsgg/identity`.
   Never substitute `Math.random`: these are private keys.
-- **Minimum runtimes.** The packages need Node 22 or later for your build and tests. An app needs
+- **Minimum runtimes.** The packages need Node 22 or later for your build and tests. Games also run them on Bun, which no Beacon test covers. An app needs
   React Native 0.86 (Expo SDK 57) or later ([`core-compatibility.md`](core-compatibility.md) section
   7).
-- **Rate limits.** Every write is budgeted per account, and reactions more tightly; the operator sets
-  the budgets. An over-budget write is refused `rateLimited` (429) and succeeds later.
+- **Rate limits.** Every signed write counts against a budget per network address (120 a minute by
+  default), and placements and room ops also count against a budget per account (120 a minute).
+  Reactions have a tighter account budget on top. The operator sets the budgets. An over-budget
+  write is refused `rateLimited` (429) with no retry time and succeeds later. A game host, a relay or a game master daemon sends many players' writes from one address and shares one address budget among them. Throttle on the host, and ask each operator to raise `BEACON_WRITE_RATE_LIMIT_MAX`.
 - **Fixed limits**:
   - an op's ledger holds at most 500 entries (section 3.1);
   - a transition may be at most 10 years out (section 3.2);

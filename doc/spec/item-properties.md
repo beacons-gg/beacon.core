@@ -217,9 +217,10 @@ The `max` clamps keep the window from inverting. Scalar `max` drops an operand t
 integer, so an absurd level collapses the window rather than crashing. An unclamped sum that
 overflows makes the op fail as `invalid`, and the room is left unchanged.
 
-A grant rule's `when` is a formula too. The rule applies when the result is 1 or more. The profile
-has no booleans, so a condition is clamped arithmetic: `max(0, 1 - deficit)` is 1 exactly when the
-deficit is 0.
+A grant rule's `when` is a formula too. The rule applies when the result is an integer of 1 or
+more, or `true`. A comparison such as `{ ">=": [total, goal] }` pays once `total` reaches `goal`,
+on every server since 0.3.1. Clamped arithmetic works as well: `max(0, 1 - deficit)` is 1 exactly
+when the deficit is 0.
 
 ### 5.2 Room to items: the unlock transform
 

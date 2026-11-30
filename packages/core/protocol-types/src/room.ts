@@ -249,10 +249,10 @@ export const grantRuleSchema = z
  * game's pre-minted, signed items, seeded at placement through `initialRewards` or `initialPools`.
  *
  * `when` makes the rule conditional on room state. The JSONLogic formula is evaluated over the
- * state after the op, and the rule applies when the result is an integer of at least 1. A result
- * that is not an integer, such as `true` from `==`, or a formula that fails, means the rule does
- * not apply. Write a condition as clamped arithmetic: `max(0, 1 - deficit)` is 1 exactly when the
- * deficit is zero. Several rules with different `when` conditions let one room stage several pools.
+ * state after the op, and the rule applies when the result is an integer of at least 1, or `true`.
+ * A comparison such as `{ ">=": [total, goal] }` therefore pays once `total` reaches `goal`, on
+ * every server since 0.3.1. Any other result, or a formula that fails, means the rule does not
+ * apply. Several rules with different `when` conditions let one room stage several pools.
  */
 export type GrantRule = z.infer<typeof grantRuleSchema>;
 

@@ -150,7 +150,7 @@ GET /discovery?cells=9q5cs,9q5ct,9q5cw&types=bag,scout&games=example-game
       "game": "example-game",
       "mintedBy": { "id": "did:key:…", "sig": "…" }, // for trust filtering
       "live": "https://beacon.example", // the live channel origin; the Beacon server sets it on every room
-      "summary": { "count": 3, "capacity": 10 }, // a cheap preview for the marker
+      "summary": { "count": 3, "capacity": 10, "phase": "open" }, // a cheap preview for the marker
     },
   ],
   "scouts": [
@@ -172,6 +172,17 @@ GET /discovery?cells=9q5cs,9q5ct,9q5cw&types=bag,scout&games=example-game
   ],
 }
 ```
+
+`summary` is an open record. The Beacon server fills it with these keys:
+
+- `count`: the length of `contents`;
+- `capacity`: the policy's `accept.capacity`, when the policy sets one;
+- `phase`: a lifecycle room's stored phase;
+- `media`: the room's preview thumbnail, when the room has one.
+
+The stored phase is the last one the server's tick wrote, so it lags the clock
+(`doc/game-author.md` section 3.2). A summary carries no `placedBy`, `name`, policy or state.
+Resolve the room for those.
 
 A room summary's `mintedBy` is for display. The policy a room's minter signed isn't in the summary,
 so a client verifies `mintedBy` after it resolves the full room. A scout's `mintedBy` covers
