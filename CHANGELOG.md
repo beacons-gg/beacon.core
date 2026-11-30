@@ -2,6 +2,14 @@
 
 The release notes on each GitHub Release list the pull requests in it. This file adds what a consumer has to do: the migration for a major, each deprecation with its replacement, and any other release that asks a consumer to act (`doc/core-compatibility.md` §9).
 
+## 1.2.0
+
+Release 1.2.0 adds `ops.<op>.ttl`, so a reaction can expire and a repeat refreshes its `at`.
+`RoomChange` gains `reactionRefreshed`, so a game's exhaustive `switch` over change types needs a
+case that replaces the reaction with the same `unique`. Reads still return expired reactions, so
+drop each one at least `ttl` old before you count them. A server that takes `ttl` advertises
+`policy:ops.ttl`.
+
 ## 1.0.0
 
 Release 1.0.0 is the first stable release. From here the promises of `doc/core-compatibility.md`
