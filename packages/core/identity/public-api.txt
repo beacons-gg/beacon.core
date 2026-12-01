@@ -8,6 +8,7 @@
 . type KeyPair
 . type Minter
 . type MnemonicWalletOptions
+. type NewsFeedBody
 . type OpIntent
 . type OpVerification
 . type ProfileAcceptance
@@ -37,6 +38,7 @@
 . value sha256Base64url
 . value signDescriptor
 . value signItemProvenance
+. value signNews
 . value signOp
 . value signOpWithWallet
 . value signRoomProvenance
@@ -45,6 +47,7 @@
 . value verifyDescriptor
 . value verifyDeviceAuthorization
 . value verifyItemProvenance
+. value verifyNews
 . value verifyOp
 . value verifyProfile
 . value verifyRoomProvenance

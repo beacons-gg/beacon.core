@@ -17,6 +17,8 @@ import {
   type MailboxMessage,
   type MapDelta,
   type Movement,
+  newsNoticeReadSchema,
+  type NewsNotice,
   type OpEnvelope,
 } from "@beaconsgg/protocol-types";
 import { interpolateScout } from "@beaconsgg/scout-interp";
@@ -168,9 +170,26 @@ export function liveChannel(config: LiveConfig) {
     return socket;
   }
 
-  // The reader-facing docs of these three sit on `createClient`'s returned object, which is where
+  // News channel: the server broadcasts a `news` notice to every
+  // socket on its default namespace whose game the post is for, so nothing is declared on connect.
+  // A notice this build can't read is skipped; the feed read in `onReconnect` catches up.
+  function subscribeNews(
+    origin: string,
+    onNotice: (notice: NewsNotice) => void,
+    onReconnect?: () => void,
+  ): LiveSocket {
+    const socket = open(origin);
+    onEveryConnect(socket, () => {}, onReconnect);
+    socket.on("news", (raw: unknown) => {
+      const notice = newsNoticeReadSchema.safeParse(raw);
+      if (notice.success) onNotice(notice.data);
+    });
+    return socket;
+  }
+
+  // The reader-facing docs of these four sit on `createClient`'s returned object, which is where
   // the type of `BeaconClient` takes them from.
-  return { subscribeRoom, subscribeMap, subscribeMailbox };
+  return { subscribeRoom, subscribeMap, subscribeMailbox, subscribeNews };
 }
 
 /**

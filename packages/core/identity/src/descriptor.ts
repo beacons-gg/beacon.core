@@ -1,13 +1,10 @@
 import {
-  canonicalJson,
-  conformsTo,
   serverDescriptorReadSchema,
   type ReceivedDescriptor,
   type ServerDescriptor,
 } from "@beaconsgg/protocol-types";
 import type { Account } from "./account";
-import { signUtf8, verifyUtf8 } from "./crypto";
-import { decodeDidKey } from "./did";
+import { signSelfSigned, verifySelfSigned } from "./self-signed";
 
 // Server descriptor signing and verifying (`doc/spec/discovery.md` §3.2): the server's self-signed
 // advertisement of its identity, coverage and operator metadata. Symmetric to profile signing: the
@@ -23,8 +20,7 @@ export type ServerDescriptorBody = Omit<ServerDescriptor, "proof">;
  * `body.key` must be `account.did`, or {@link verifyDescriptor} refuses the result.
  */
 export function signDescriptor(account: Account, body: ServerDescriptorBody): ServerDescriptor {
-  const sig = signUtf8(canonicalJson(body), account.root.privateKey);
-  return { ...body, proof: { type: "Ed25519", key: account.did, sig } };
+  return signSelfSigned(account, body);
 }
 
 /**
@@ -43,13 +39,5 @@ export function signDescriptor(account: Account, body: ServerDescriptorBody): Se
  * exactly as it came off the wire; parsing it first would drop what was signed.
  */
 export function verifyDescriptor(descriptor: unknown): descriptor is ReceivedDescriptor {
-  if (!conformsTo(serverDescriptorReadSchema, descriptor)) return false;
-  const { proof, ...body } = descriptor;
-  if (proof.key !== body.key) return false; // a server descriptor is signed by the server's own key
-
-  try {
-    return verifyUtf8(canonicalJson(body), proof.sig, decodeDidKey(proof.key));
-  } catch {
-    return false; // a bad key, or a body with no canonical form
-  }
+  return verifySelfSigned<ReceivedDescriptor>(serverDescriptorReadSchema, descriptor);
 }

@@ -17,6 +17,7 @@
 . type MapState
 . type MediaPutResult
 . type MyProposalsResult
+. type NewsRead
 . type PassphraseVault
 . type PlaceResult
 . type ProposeResult

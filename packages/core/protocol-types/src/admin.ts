@@ -3,7 +3,8 @@ import { absentOnRead, readVariant } from "./read";
 import { accessNoteSchema, accessStatusSchema } from "./access";
 import { serverAccessLevelSchema, serverDescriptorSchema } from "./discovery";
 import { mediaHashSchema } from "./media";
-import { didKeySchema, globalIdSchema, isoTimestampSchema } from "./primitives";
+import { newsContentSchema, newsPostSchema } from "./news";
+import { didKeySchema, globalIdSchema, isoTimestampSchema, ulidSchema } from "./primitives";
 
 // Admin wire shapes (the server's admin API spec, beacon.server `doc/spec/admin-api.md`), for
 // operator console authors. Each admin request is a signed `OpEnvelope` (beacon.server
@@ -592,3 +593,54 @@ export const adminSettingsResetParamsSchema = z
  * once its prerequisite is back.
  */
 export type AdminSettingsResetParams = z.infer<typeof adminSettingsResetParamsSchema>;
+
+// ── News: the server's news feed (`news.ts`) ──
+
+/** Validates {@link AdminNewsPostParams}. */
+export const adminNewsPostParamsSchema = newsContentSchema;
+/**
+ * The params of `admin.news.post` (`POST /admin/news/post`): a new post, published at once.
+ *
+ * The server refuses a body that names an image while media is off, or an image its media store
+ * doesn't hold, with `invalid`. The reply is an {@link AdminNewsPostResult}.
+ */
+export type AdminNewsPostParams = z.infer<typeof adminNewsPostParamsSchema>;
+
+/** Validates {@link AdminNewsUpdateParams}. */
+export const adminNewsUpdateParamsSchema = adminNewsPostParamsSchema.extend({ id: ulidSchema });
+/**
+ * The params of `admin.news.update` (`POST /admin/news/update`): the post `id` and its new content,
+ * which replaces the old content whole. `publishedAt` stays and `updatedAt` moves.
+ */
+export type AdminNewsUpdateParams = z.infer<typeof adminNewsUpdateParamsSchema>;
+
+/** Validates {@link AdminNewsRemoveParams}. */
+export const adminNewsRemoveParamsSchema = z.object({ id: ulidSchema }).strict();
+/** The params of `admin.news.remove` (`POST /admin/news/remove`): the post to remove. */
+export type AdminNewsRemoveParams = z.infer<typeof adminNewsRemoveParamsSchema>;
+
+/** Validates {@link AdminNewsFetchParams}: an empty object. */
+export const adminNewsFetchParamsSchema = z.object({}).strict();
+/**
+ * The params of `admin.news.fetch` (`POST /admin/news/fetch`): always empty. The reply holds every
+ * post, expired ones included.
+ */
+export type AdminNewsFetchParams = z.infer<typeof adminNewsFetchParamsSchema>;
+
+/** Validates an {@link AdminNewsPostResult}. */
+export const adminNewsPostResultSchema = z
+  .object({ ok: z.literal(true), post: newsPostSchema })
+  .strict();
+/** The reply to `admin.news.post` and `admin.news.update`: the post as stored. */
+export type AdminNewsPostResult = z.infer<typeof adminNewsPostResultSchema>;
+/** {@link AdminNewsPostResult} as a console reads it. */
+export const adminNewsPostResultReadSchema = readVariant(adminNewsPostResultSchema);
+
+/** Validates an {@link AdminNewsFetchResult}. */
+export const adminNewsFetchResultSchema = z
+  .object({ ok: z.literal(true), posts: z.array(newsPostSchema) })
+  .strict();
+/** The reply to `admin.news.fetch`: every post, newest first, expired ones included. */
+export type AdminNewsFetchResult = z.infer<typeof adminNewsFetchResultSchema>;
+/** {@link AdminNewsFetchResult} as a console reads it. */
+export const adminNewsFetchResultReadSchema = readVariant(adminNewsFetchResultSchema);

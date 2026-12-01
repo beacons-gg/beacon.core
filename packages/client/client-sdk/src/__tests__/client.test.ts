@@ -8,6 +8,7 @@ import {
   buildProfile,
   createAccount,
   createWallet,
+  signNews,
   signUtf8,
   verifyOp,
   verifyProfile,
@@ -691,6 +692,60 @@ describe("reads", () => {
     await expect(resolve(fetchPlatformReply(LOCKED, 503))).rejects.toMatchObject({
       status: 503,
       code: "writeLocked",
+    });
+  });
+
+  describe("fetchNews", () => {
+    const server = createAccount();
+    const post = {
+      id: N1,
+      title: "Maintenance",
+      summary: "Down for an hour on Sunday.",
+      body: "Read-only from **02:00**.",
+      kind: "maintenance",
+      pinned: true,
+      publishedAt: "2026-12-01T10:00:00Z",
+      updatedAt: "2026-12-01T10:00:00Z",
+    } as const;
+    const feed = signNews(server, {
+      host: "srv",
+      key: server.did,
+      posts: [post],
+      updated: "2026-12-01T10:00:00Z",
+    });
+
+    it("verifies the feed, reads its posts and asks for this client's game", async () => {
+      const fetch = fetchReturning(feed);
+      const read = await createClient({ fetch, game: "kites" }).fetchNews(SRV, server.did);
+      expect(read?.posts).toEqual([post]);
+      expect(read?.feed).toBe(feed);
+      expect(sent(fetch).url).toBe(`${SRV}/server/news?game=kites`);
+      await createClient({ fetch, game: "kites" }).fetchNews(SRV, server.did, { game: null });
+      expect(sent(fetch, 1).url).toBe(`${SRV}/server/news`);
+    });
+
+    it("throws for a feed that doesn't verify or names another key", async () => {
+      const changed = { ...feed, posts: [{ ...post, title: "Shutdown" }] };
+      await expect(
+        createClient({ fetch: fetchReturning(changed) }).fetchNews(SRV, server.did),
+      ).rejects.toThrow(ServerError);
+      const other = createAccount().did;
+      await expect(
+        createClient({ fetch: fetchReturning(feed) }).fetchNews(SRV, other),
+      ).rejects.toThrow(ServerError);
+    });
+
+    it("refuses a game that isn't a slug before any request", async () => {
+      const fetch = fetchReturning(feed);
+      await expect(
+        createClient({ fetch }).fetchNews(SRV, server.did, { game: "Bad Game" }),
+      ).rejects.toThrow(TypeError);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("answers null for a server without news", async () => {
+      const fetch = fetchPlatformReply({ ok: false, error: "unknownRoute" }, 404);
+      await expect(createClient({ fetch }).fetchNews(SRV, server.did)).resolves.toBeNull();
     });
   });
 

@@ -481,6 +481,19 @@ know is left out of the list, and an access level your build does not know reads
 a verified descriptor's level through `readAccessLevel`. A room and its live changes have no twin:
 read the fields you use, and treat a change you do not know as a gap (section 5.4).
 
+**News.** A server that advertises `news` serves its operator's posts at `GET /server/news`, signed
+by its key like the descriptor. A post carries a `title` and a one-line `summary` above its Markdown
+`body`. The post's `kind` is one of `news`, `event`, `maintenance`, `shutdown` and `rules`. Read the
+feed with `client.fetchNews(origin, key)`, which checks the signature against the key you know
+for the server. `client.subscribeNews` hears a notice when a post is published or updated.
+
+- The body is a small Markdown subset. The blocks are paragraphs, lists, images and `##` or `###`
+  headings. Inline markup is `**bold**`, `*italic*` and a link to an `https:` or `mailto:` address.
+- An image comes from the server's own media as `![alt](media:<hash>)`, alone on its line.
+- `parseNews(body)` from `@beaconsgg/protocol-types` returns the blocks to render natively.
+  `newsToHtml` renders them for a web view, escaping every text node.
+- Raw HTML is never markup. A link to any other address keeps its text and loses the link.
+
 ### 5.6 Games
 
 Several games can share a server, and the slug is how each finds its own content.
