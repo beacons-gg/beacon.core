@@ -7,7 +7,8 @@ import { mintedBySchema } from "./mintedBy";
  *
  * The projection mirrors `AcceptCandidate` in `@beaconsgg/jsonlogic-profile`. The server matches
  * these declared keys without knowing what they mean to the game, so it never reads the opaque
- * `birth` or `state`.
+ * `birth` or `state`. The one exception is `birth.match`, which a room with `accept.mintedBy`
+ * compares with `match` to know the minter signed the attributes.
  */
 export const matchAttributesSchema = z
   .object({

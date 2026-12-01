@@ -65,9 +65,11 @@ the item and never reads the game's part of it:
 - **`match`** is a projection the game declares for the server: a `class`, `tags` and `levels`. The
   `accept` predicate reads `match` (§6), and the aggregators read `match.levels` (§4.3). The
   projection is unsigned and self-declared. A room's checks keep shared state consistent and are no
-  defense against a dishonest client.
+  defense against a dishonest client. A minter that copies `match` into `birth.match` signs it, and
+  `accept.mintedBy` admits only items signed that way (§6).
 - The engine reads `unique` for dedupe, `owner` for custody and `match`. The engine also checks
-  `mintedBy` against `birth` and `unique`. The engine never interprets `birth` or `state`.
+  `mintedBy` against `birth` and `unique`. The engine never interprets `birth` or `state`, except
+  to compare `birth.match` with `match` in a room whose `accept` names `mintedBy`.
 
 **Effects belong to the host.** An item stores what it is and never what it does to a particular
 room or scout. A room or scout that holds the item computes the effect from the item's levels with
@@ -280,6 +282,10 @@ the server checks before an item enters the room:
 | `tags`      | the item has at least one listed value for at least one listed key          |
 | `minLevels` | every listed level is at least its minimum, and a missing level counts as 0 |
 | `capacity`  | the room's item count is below `capacity` (`withinCapacity`)                |
+| `mintedBy`  | a listed key minted the item, and `match` equals the signed `birth.match`   |
+
+`mintedBy` lists 1 to 16 account or server keys, so the other checks read attributes the minter
+signed (`acceptsMinter`). Servers that take the field advertise `policy:accept.mintedBy`.
 
 A key mapped to an empty list in `tags` is a wildcard: the item needs at least one value for that
 key. These

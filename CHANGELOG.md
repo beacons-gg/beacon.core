@@ -2,6 +2,20 @@
 
 The release notes on each GitHub Release list the pull requests in it. This file adds what a consumer has to do: the migration for a major, each deprecation with its replacement, and any other release that asks a consumer to act (`doc/core-compatibility.md` §9).
 
+## 1.4.0
+
+Release 1.4.0 adds `accept.mintedBy` and two checks in the client SDK. Nothing is deprecated.
+
+- A game: `pushCells` and the first set of `subscribeMap` throw a `RangeError` for a set of cells
+  the server would refuse. A later set goes to the new `onRefused` of `subscribeMap`. A route path
+  without a leading `/` throws a `TypeError` from `postSigned` and the other calls that take a path.
+  Both mistakes failed before too, but without an error.
+- A game: `accept.mintedBy` admits only items that listed keys minted, with `match` signed in
+  `birth.match`. `acceptsMinter` in `@beaconsgg/jsonlogic-profile` applies the rule. Check `unsupportedPolicyFeatures`
+  first.
+- A server: `policyMarkers` now advertises `policy:accept.mintedBy`, so implement the field in the
+  release that moves to 1.4.0. `cellsSubscribeSchema` now refuses a cell that isn't 5 characters.
+
 ## 1.2.0
 
 Release 1.2.0 adds `ops.<op>.ttl`, so a reaction can expire and a repeat refreshes its `at`.

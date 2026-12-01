@@ -58,6 +58,7 @@ const later = policySchema.extend({
 describe("policyMarkers", () => {
   it("advertises a new field and a new value on a closed set, however deep", () => {
     expect(markersOfSchema(later).sort()).toEqual([
+      "policy:accept.mintedBy",
       "policy:cooldown",
       "policy:onEmpty.archive",
       "policy:ops.games",
@@ -66,9 +67,22 @@ describe("policyMarkers", () => {
     ]);
   });
 
-  it("advertises `ops.games` and `ops.ttl`, each as one marker a client can parse", () => {
+  it("advertises `accept.mintedBy`, `ops.games` and `ops.ttl`, each as one marker a client can parse", () => {
     // `"*"` must not surface as a value feature: `policy:ops.games.*` is outside the marker charset.
-    expect(policyMarkers().sort()).toEqual(["policy:ops.games", "policy:ops.ttl"]);
+    expect(policyMarkers().sort()).toEqual([
+      "policy:accept.mintedBy",
+      "policy:ops.games",
+      "policy:ops.ttl",
+    ]);
+  });
+
+  it("reports `accept.mintedBy` to a client whose server doesn't advertise it", () => {
+    const policy = {
+      ops: { add: { role: "public" } },
+      accept: { mintedBy: ["did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"] },
+    };
+    expect(unsupportedPolicyFeatures(["policy:ops.ttl"], policy)).toEqual(["accept.mintedBy"]);
+    expect(unsupportedPolicyFeatures(["policy:accept.mintedBy"], policy)).toEqual([]);
   });
 
   it("reports `ops.ttl` to a client whose server doesn't advertise it", () => {
