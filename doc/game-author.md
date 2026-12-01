@@ -416,8 +416,11 @@ by an id you already chose, so the server does not filter it.
 - **A room**: emit `subscribe` with `{ room: id }` and receive ordered `delta` events,
   `{ room, version, change }`. Fold a change at or above your view's version. A version jump or a
   change type you do not know means you missed something: re-read the room over REST.
-- **The map**: emit `setCells` with `{ cells: [...] }` to watch up to 256 cells. Each call replaces
-  the previous set. You receive `map` events tagged with their cell: `room`, `roomGone`, `scout` and
+- **The map**: emit `setCells` with `{ cells: [...] }` to watch up to 256 cells. Each cell is a
+  geohash of 5 lowercase characters. Each call replaces the previous set. When one cell breaks the
+  rule the server refuses the whole set and keeps the old cells. `pushCells` and the first set of
+  `subscribeMap` throw a `RangeError` for such a set. A later set of `subscribeMap` goes to its
+  `onRefused`. You receive `map` events tagged with their cell: `room`, `roomGone`, `scout` and
   `scoutGone`.
 
 The SDK's `subscribeRoom` and `subscribeMailbox` return a handle for that one subscription. Call its

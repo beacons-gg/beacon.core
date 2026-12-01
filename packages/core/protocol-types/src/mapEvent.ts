@@ -36,17 +36,37 @@ export const mapDeltaSchema = z.discriminatedUnion("kind", [
 export type MapDelta = z.infer<typeof mapDeltaSchema>;
 
 /**
- * Validates a {@link CellsSubscribe}: up to 256 geohash cells.
+ * The geohash precision of the live map channel's cells: 5 characters. A cell is about 4.9 km on a
+ * side at the equator and narrower east to west away from it.
+ *
+ * The value is fixed. `map` events are keyed on cells of exactly this length, and a `setCells` set
+ * with any other cell is refused. `liveCell` and `liveCellsForView` in `@beaconsgg/geo` make cells
+ * of this length. The client filters map updates by the viewport, so the cell size decides only how
+ * many cells a view watches, not what is drawn.
+ *
+ * The precision is coarser than the indexing precision and independent of the zoom, so a small pan
+ * doesn't change the watched cells. A placed object's index hash has its live cell as a prefix.
+ */
+export const LIVE_CELL_PRECISION = 5;
+
+/** The most cells one `setCells` set may hold: 256. */
+export const MAX_WATCHED_CELLS = 256;
+
+/**
+ * Validates a {@link CellsSubscribe}: up to {@link MAX_WATCHED_CELLS} geohash cells of
+ * {@link LIVE_CELL_PRECISION} characters.
  *
  * The server updates the socket's `cell:*` channel membership to match the set
  * (`doc/spec/discovery.md` §6.1).
  */
 export const cellsSubscribeSchema = z
-  .object({ cells: z.array(geohashCellSchema).max(256) })
+  .object({
+    cells: z.array(geohashCellSchema.length(LIVE_CELL_PRECISION)).max(MAX_WATCHED_CELLS),
+  })
   .strict();
 /**
  * The `setCells` message a client sends on the live map channel: every geohash cell to watch, up
- * to 256.
+ * to 256, each 5 characters long. A server refuses a set with any other cell.
  *
  * Each message replaces the previous set, so send the whole set every time. There is no separate
  * unsubscribe. The client's `subscribeMap` and `pushCells` send this message.

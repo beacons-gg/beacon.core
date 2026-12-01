@@ -70,6 +70,7 @@ import {
   parseOrThrow,
   refusalCode,
   REQUEST_TIMEOUT_MS,
+  routeUrl,
   ServerError,
   timedFetch,
   trimUrl,
@@ -410,8 +411,8 @@ export function createClient(config: ClientConfig = {}) {
     wallet: Wallet,
     intent: { op: string; params: Record<string, unknown>; nonce?: string },
   ): Promise<T> {
-    const env = signFor(wallet, intent);
-    return jsonOrThrow(await request(`${trimUrl(server)}${path}`, jsonPost(env)));
+    const url = routeUrl(server, path);
+    return jsonOrThrow(await request(url, jsonPost(signFor(wallet, intent))));
   }
 
   // Same-nonce retry is the server's replay rule (beacon.server `doc/spec/room-operation.md` §6.2).
@@ -517,7 +518,7 @@ export function createClient(config: ClientConfig = {}) {
   }
 
   async function getOrThrow<T>(server: string, path: string): Promise<T> {
-    return parseOrThrow(await request(`${trimUrl(server)}${path}`, { headers: JSON_ACCEPT }));
+    return parseOrThrow(await request(routeUrl(server, path), { headers: JSON_ACCEPT }));
   }
 
   async function postSignedOrThrow<T>(
@@ -526,8 +527,8 @@ export function createClient(config: ClientConfig = {}) {
     wallet: Wallet,
     intent: { op: string; params: Record<string, unknown>; nonce?: string },
   ): Promise<T> {
-    const env = signFor(wallet, intent);
-    return parseOrThrow(await request(`${trimUrl(server)}${path}`, jsonPost(env, JSON_ACCEPT)));
+    const url = routeUrl(server, path);
+    return parseOrThrow(await request(url, jsonPost(signFor(wallet, intent), JSON_ACCEPT)));
   }
 
   // Bytes are hashed, never signed: the hash in the signed params is the integrity link.
@@ -538,9 +539,9 @@ export function createClient(config: ClientConfig = {}) {
     intent: { op: string; params: Record<string, unknown> },
     dataBase64: string,
   ): Promise<T> {
-    const env = signFor(wallet, intent);
-    const body = jsonPost({ env, data: dataBase64 }, JSON_ACCEPT);
-    return parseOrThrow(await request(`${trimUrl(server)}${path}`, body));
+    const url = routeUrl(server, path);
+    const body = jsonPost({ env: signFor(wallet, intent), data: dataBase64 }, JSON_ACCEPT);
+    return parseOrThrow(await request(url, body));
   }
 
   async function verifyServer(
@@ -753,7 +754,8 @@ export function createClient(config: ClientConfig = {}) {
     wallet: Wallet,
     intent: { op: string; params: Record<string, unknown> },
   ): Promise<AccessReply> {
-    const res = await request(`${trimUrl(server)}${path}`, jsonPost(signFor(wallet, intent)));
+    const url = routeUrl(server, path);
+    const res = await request(url, jsonPost(signFor(wallet, intent)));
     return answerOrRefusal<AccessReply, AccessReply>(res, (body) => {
       const read = accessResultReadSchema.safeParse(body);
       return read.success ? read.data : undefined;
@@ -878,6 +880,7 @@ export function createClient(config: ClientConfig = {}) {
      * body.
      * @throws {@link ApiError} with the code `writeLocked` from a locked server, and a fault
      * ({@link isFault}): {@link ServerError}, {@link RequestTimeoutError} or {@link NetworkError}.
+     * @throws `TypeError` when `path` doesn't start with `/`, before anything is signed or sent.
      */
     postSigned,
     /**
@@ -888,6 +891,7 @@ export function createClient(config: ClientConfig = {}) {
      * @throws {@link ApiError} for the server's refusal, with its `message` and `code`, and a
      * fault ({@link isFault}): {@link ServerError}, {@link RequestTimeoutError} or
      * {@link NetworkError}.
+     * @throws `TypeError` when `path` doesn't start with `/`, before anything is signed or sent.
      */
     getOrThrow,
     /**
@@ -899,6 +903,7 @@ export function createClient(config: ClientConfig = {}) {
      * @throws {@link ApiError} for the server's refusal, with its `message` and `code`, and a
      * fault ({@link isFault}): {@link ServerError}, {@link RequestTimeoutError} or
      * {@link NetworkError}.
+     * @throws `TypeError` when `path` doesn't start with `/`, before anything is signed or sent.
      */
     postSignedOrThrow,
     /**
@@ -910,6 +915,7 @@ export function createClient(config: ClientConfig = {}) {
      * @throws {@link ApiError} for the server's refusal, with its `message` and `code`, and a
      * fault ({@link isFault}): {@link ServerError}, {@link RequestTimeoutError} or
      * {@link NetworkError}.
+     * @throws `TypeError` when `path` doesn't start with `/`, before anything is signed or sent.
      */
     uploadSignedOrThrow,
     /**
@@ -1310,8 +1316,14 @@ export function createClient(config: ClientConfig = {}) {
      * after the first connect. Read discovery again there, since changes made while the socket was
      * down are not sent again.
      *
+     * Every cell must be a geohash of 5 characters, at most 256 of them. `subscribeMap` calls
+     * `cellsToWatch` once before it returns, to check the first set. `onRefused` runs with a later
+     * set that breaks the rule or that the server refuses. The server then keeps the cells it had,
+     * which on a new connection is none.
+     *
      * @returns The socket. Call `disconnect()` on it to stop.
      * @throws `Error` when the client was created without `connect`.
+     * @throws `RangeError` when the first `cellsToWatch()` breaks the rule above.
      */
     subscribeMap: live.subscribeMap,
     /**
