@@ -10,10 +10,12 @@
 . value MAX_RULE_DEPTH
 . value MAX_RULE_NODES
 . value accepts
+. value acceptsMinter
 . value aggregate
 . value assertValidRule
 . value evaluate
 . value evaluateFormula
 . value evaluatePredicate
+. value itemMatchIsSigned
 . value validateRule
 . value withinCapacity

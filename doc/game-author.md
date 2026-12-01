@@ -112,7 +112,7 @@ The table follows `policySchema` in `@beaconsgg/protocol-types`, which is the de
 | `ops`             | **evaluates**                  | `{ opName: { role, phase?, max?, games? } }`: who may run each op, in which phase and from which other games                                                                        |
 | `lifecycle`       | **evaluates**                  | `{ phases: [...], transitions: { phase: derivedKey } }`: ordered phases and what fires each                                                                                         |
 | `derived`         | **evaluates**                  | `{ key: formula }`: integer values recomputed after every op, written into `state`                                                                                                  |
-| `accept`          | **evaluates**                  | admission for `add` and `contribute`: `class`, `tags`, `minLevels` and `capacity`                                                                                                   |
+| `accept`          | **evaluates**                  | admission for `add` and `contribute`: `class`, `tags`, `minLevels`, `capacity` and `mintedBy` (section 4.1)                                                                         |
 | `maxContributors` | **evaluates**                  | how many distinct contributors `contribute` admits                                                                                                                                  |
 | `grant`           | **evaluates**                  | reward handoff: one rule or a list                                                                                                                                                  |
 | `onEmpty`         | **evaluates**                  | `"close"`: the room closes itself (section 2.3)                                                                                                                                     |
@@ -224,10 +224,25 @@ Everything that enters a room is an **`OpaqueItem`**:
 ```
 
 The server reads `unique`, `owner` and `match` and verifies `mintedBy` over `birth`. The server never
-reads `birth` or `state`. **`match` is self-attested and unsigned.** The field is a structural gate
-that keeps honest clients' items where they belong, and a modified client can set it to anything. If
-a value in `match` is derived from `birth`, your client has to check that the two agree when it reads
-a peer's item (section 7).
+reads `birth` or `state`, except `birth.match` below. **`match` is self-attested and unsigned.** The
+field is a structural gate that keeps honest clients' items where they belong, and a modified client
+can set it to anything. If a value in `match` is derived from `birth`, your client has to check that
+the two agree when it reads a peer's item (section 7).
+
+To sign the attributes, mint the item with the same value in `birth.match` and in `match`. A room
+whose `accept` names `mintedBy` admits only items that a listed key minted and whose `match` is
+signed this way. `itemMatchIsSigned(item)` and `acceptsMinter(accept, item)` in
+`@beaconsgg/jsonlogic-profile` apply the rule:
+
+```jsonc
+"accept": { "class": ["coin"], "mintedBy": ["did:key:z6Mk…"] } // the bank's own mint, 1 to 16 keys
+```
+
+A server that takes the field advertises `policy:accept.mintedBy`, so check
+`unsupportedPolicyFeatures` before you place such a room. The rule makes each admitted item one that
+a listed key minted with those attributes. Scarcity stays with your game. A room's contents and its
+live changes show each item whole, so any player who has seen a coin can send an exact copy to
+another room. A game that needs scarcity across rooms keeps its own ledger.
 
 `birth` may not use the keys `unique` or `minter`.
 

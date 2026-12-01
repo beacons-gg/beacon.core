@@ -98,6 +98,8 @@ export type Role = z.infer<typeof roleSchema>;
 export const ANY_GAME = "*";
 /** The most games one op rule's `games` list may name: 32. */
 export const MAX_RULE_GAMES = 32;
+/** The most keys one `accept.mintedBy` list may name: 16. */
+export const MAX_ACCEPT_MINTERS = 16;
 
 /**
  * The other games an op is open to (beacon.server `doc/spec/room-operation.md` §8.2): slugs, or
@@ -175,6 +177,13 @@ export const acceptPredicateSchema = z
     tags: tagsSchema.optional(), // OR logic across keys
     minLevels: levelsSchema.optional(), // AND logic across keys
     capacity: z.number().int().nonnegative().optional(),
+    // The rule: `acceptsMinter` in `@beaconsgg/jsonlogic-profile`.
+    mintedBy: z
+      .array(didKeySchema)
+      .min(1)
+      .max(MAX_ACCEPT_MINTERS)
+      .refine((keys) => new Set(keys).size === keys.length, { message: "a key is listed twice" })
+      .optional(),
   })
   .strict();
 /**
@@ -186,6 +195,9 @@ export const acceptPredicateSchema = z
  *   any item that has that key.
  * - `minLevels`: the item must reach every one of these levels.
  * - `capacity`: the most items the room holds.
+ * - `mintedBy`: the keys whose items the room admits, 1 to {@link MAX_ACCEPT_MINTERS} distinct ones. An
+ *   item is admitted only when its `mintedBy.id` is in the list and its `match` equals the copy in
+ *   its signed `birth.match`. A server that takes the field advertises `policy:accept.mintedBy`.
  */
 export type AcceptPredicate = z.infer<typeof acceptPredicateSchema>;
 
