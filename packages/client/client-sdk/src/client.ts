@@ -20,11 +20,15 @@ import {
   bestVerifiedProfile,
   signOpWithWallet,
   verifyDescriptor,
+  verifyNews,
   type Wallet,
 } from "@beaconsgg/identity";
 import {
   accessResultReadSchema,
   conformsTo,
+  newsFeedReadSchema,
+  type NewsPost,
+  type ReceivedNewsFeed,
   gameSlugSchema,
   gamesFilterSchema,
   geocodeResultReadSchema,
@@ -654,6 +658,24 @@ export function createClient(config: ClientConfig = {}) {
     );
   }
 
+  // A server's news feed (`GET /server/news`). The feed is signed, so it is checked over the raw body before any
+  // post is read, and a feed that fails the check is a fault: no server sends one.
+  async function fetchNews(
+    server: string,
+    key: string,
+    options: { game?: string | null } = {},
+  ): Promise<NewsRead | null> {
+    const game = options.game === undefined ? config.game : options.game;
+    if (game != null && !conformsTo(gameSlugSchema, game))
+      throw new TypeError(`fetchNews: ${JSON.stringify(game)} is not a game slug`);
+    const q = game == null ? "" : `?${new URLSearchParams({ game }).toString()}`;
+    const res = await request(`${trimUrl(server)}/server/news${q}`);
+    return answerOrAbsent(res, "unknownRoute", (body) => {
+      if (!verifyNews(body) || body.key !== key) return undefined;
+      return { feed: body, posts: newsFeedReadSchema.parse(body).posts as NewsPost[] };
+    });
+  }
+
   /**
    * The status split shared by the opt-in location reads (`getGeocode`/`getPlaces`/…): each is an
    * unsigned GET to a capability that 404s when disabled. The server's own `unknownRoute` 404 ⇒
@@ -1088,6 +1110,25 @@ export function createClient(config: ClientConfig = {}) {
      */
     resolveRoom,
     /**
+     * Read a server's news feed: the posts its operator published, pinned posts first and then the
+     * newest. The server must offer the `news` capability (`NEWS_MARKER`).
+     *
+     * The feed is signed by the server's key, and `key` is the key you know for the server: the
+     * `key` of the descriptor `addServer` verified. A feed signed by any other key is refused, so a
+     * mirror can't put words in the server's mouth. Render a post's `body` with `parseNews` from
+     * `@beaconsgg/protocol-types`.
+     *
+     * @param key - The server's `did:key`, from its verified descriptor.
+     * @param options.game - Leaves out posts meant for other games. Defaults to this client's own
+     * game. Pass `null` for every post.
+     * @returns The verified feed as received and its posts as read, or `null` when the server serves
+     * no news (404 `unknownRoute`).
+     * @throws `TypeError` when `options.game` is not a game slug, {@link ServerError} for a feed
+     * that doesn't verify or names another key, {@link ApiError} for another refusal, and a fault
+     * ({@link isFault}).
+     */
+    fetchNews,
+    /**
      * Look up the place a geohash is in, such as its city and neighborhood. The server must offer
      * the `geocode` capability.
      *
@@ -1342,7 +1383,31 @@ export function createClient(config: ClientConfig = {}) {
      * @throws `Error` when the client was created without `connect`.
      */
     subscribeMailbox: live.subscribeMailbox,
+    /**
+     * Open a socket to a server's live channel and call `onNotice` when its operator publishes or
+     * updates a news post. The notice carries the post without its body: read the whole post with
+     * `fetchNews` when the player opens it.
+     *
+     * The server sends a notice for a post meant for every game, and for a post meant for this
+     * client's game. Read the feed again in `onReconnect`, since notices sent while the socket was
+     * down are not sent again.
+     *
+     * @param origin - The origin of the server.
+     * @returns A handle for this subscription: `disconnect()` ends it, and `connected` is `true`
+     * while its socket is connected.
+     * @throws `Error` when the client was created without `connect`.
+     */
+    subscribeNews: live.subscribeNews,
   };
+}
+
+/**
+ * What `client.fetchNews` returns: the feed exactly as the server signed it, and its posts as this
+ * build reads them, with unknown fields dropped and an unknown kind read as `news`.
+ */
+export interface NewsRead {
+  feed: ReceivedNewsFeed;
+  posts: NewsPost[];
 }
 
 /**

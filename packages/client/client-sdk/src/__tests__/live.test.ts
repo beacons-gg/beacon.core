@@ -221,6 +221,34 @@ describe("the map channel", () => {
   });
 });
 
+describe("the news channel", () => {
+  it("passes each news notice it can read and reports reconnects only", () => {
+    const { connect, opened } = fakeConnect();
+    const onNotice = vi.fn();
+    const onReconnect = vi.fn();
+    createClient({ connect }).subscribeNews("http://srv", onNotice, onReconnect);
+    const socket = opened[0]!.socket;
+    socket.fire("connect");
+    socket.fire("connect");
+    expect(socket.emitted).toEqual([]);
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+
+    const notice = {
+      id: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      title: "Event weekend",
+      summary: "Double rewards.",
+      kind: "event",
+      pinned: false,
+      publishedAt: "2026-12-01T10:00:00Z",
+      updatedAt: "2026-12-01T10:00:00Z",
+    };
+    socket.fire("news", { ...notice, mood: "festive" });
+    socket.fire("news", { title: "no id" });
+    expect(onNotice).toHaveBeenCalledTimes(1);
+    expect(onNotice).toHaveBeenCalledWith(notice);
+  });
+});
+
 describe("the mailbox channel", () => {
   it("opens the /mailbox namespace and signs a fresh subscribe on every connect", () => {
     const { connect, opened } = fakeConnect();

@@ -9,6 +9,7 @@ export * from "./authorization";
 export * from "./profile";
 export * from "./provenance";
 export * from "./descriptor";
+export * from "./news";
 export * from "./op";
 export * from "./wallet";
 // The signing vectors are deliberately absent: they ship as `@beaconsgg/identity/conformance`, so their
