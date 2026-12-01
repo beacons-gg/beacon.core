@@ -11,6 +11,7 @@ export * from "./mediaEntry";
 export * from "./item";
 export * from "./room";
 export * from "./reaction";
+export * from "./roomClock";
 export * from "./op";
 export * from "./mailbox";
 export * from "./media";

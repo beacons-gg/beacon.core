@@ -204,6 +204,7 @@
 . value accessResultSchema
 . value accessStatusParamsSchema
 . value accessStatusSchema
+. value activeReactions
 . value adminAccessAdmitAllParamsSchema
 . value adminAccessAdmitAllResultReadSchema
 . value adminAccessAdmitAllResultSchema
@@ -312,6 +313,7 @@
 . value mintedByReadSchema
 . value mintedBySchema
 . value movementSchema
+. value nextPhase
 . value okResultSchema
 . value opEnvelopeSchema
 . value opResultSchema
@@ -401,6 +403,7 @@
 . value readVariant
 . value roleSchema
 . value roomChangeSchema
+. value roomPhase
 . value roomReadSchema
 . value roomSchema
 . value roomSummarySchema

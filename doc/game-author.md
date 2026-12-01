@@ -132,10 +132,10 @@ When `phase` is present the room must be in that phase for the op. `max` bounds 
 (today only `react`'s), at most 500. `ttl` makes that ledger's entries expire, as a duration such as
 `"10m"`. An expired entry no longer counts and frees its slot under `max`, and the next write drops
 it. A repeat of the same kind refreshes the entry's `at` and sends `reactionRefreshed`, which keeps
-the entry's `unique`. A server advertises `policy:ops.ttl` when it takes the
-field. Server 1.1.3 and older don't take it, so check `unsupportedPolicyFeatures` before you place
-a room with one. Drop expired entries when you read a
-room: nothing expires between writes. `games` opens the op to other games (section 5.6): a list of
+the entry's `unique`. A server advertises `policy:ops.ttl` when it takes the field. Server 1.1.3 and
+older don't take it, so check `unsupportedPolicyFeatures` before you place a room with one. Nothing
+expires between writes, so a read still returns expired entries. `activeReactions(room, nowSec)`
+returns the ones that still count. `games` opens the op to other games (section 5.6): a list of
 slugs, or `["*"]` for every game. Without `games` only your own game may run the op.
 
 ### 3.2 Lifecycle and derived values
@@ -146,8 +146,9 @@ are checked in order. **Phases are clock-authoritative**: the op gate reads the 
 the stored phase. An op therefore cannot slip in after a boundary even if the tick that broadcasts
 the boundary is late. Placement writes the first phase into `state.phase`. After that only the tick
 moves it, so the stored phase lags the clock. A write-locked server doesn't tick at all. A room
-summary's `phase` is the same stored value. To show a phase, compute it the way the gate does: walk
-`phases` from the first and stop at the first transition whose time hasn't passed.
+summary's `phase` is the same stored value. To show a phase, call `roomPhase(room, nowSec)` from
+`@beaconsgg/protocol-types`. The function walks `phases` the way the gate does. For a countdown,
+`nextPhase(room, nowSec)` names the next phase and its start time.
 
 `derived` formulas are recomputed in declaration order after every op (so one may read an earlier
 one) and at placement. The formulas are how a room's timing responds to what is in the room. **A
