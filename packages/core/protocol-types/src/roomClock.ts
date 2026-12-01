@@ -7,9 +7,6 @@ import { parseDuration, type Room } from "./room";
  * functions read a room the way the server gates ops, at a time you pass.
  */
 
-/** The parts of a room these functions read. */
-type ClockedRoom = Pick<Room, "policy" | "state">;
-
 /** The current epoch second, the clock every function in this file defaults to. */
 const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 
@@ -29,7 +26,10 @@ const nowSeconds = (): number => Math.floor(Date.now() / 1000);
  * @returns The phase name, or `undefined` for a lifecycle with no phases or a room without a
  * lifecycle or a stored phase.
  */
-export function roomPhase(room: ClockedRoom, nowSec: number = nowSeconds()): string | undefined {
+export function roomPhase(
+  room: Pick<Room, "policy" | "state">,
+  nowSec: number = nowSeconds(),
+): string | undefined {
   if (!room.policy.lifecycle) {
     const stored = room.state["phase"];
     return typeof stored === "string" ? stored : undefined;
@@ -52,7 +52,7 @@ export function roomPhase(room: ClockedRoom, nowSec: number = nowSeconds()): str
  * without a lifecycle.
  */
 export function nextPhase(
-  room: ClockedRoom,
+  room: Pick<Room, "policy" | "state">,
   nowSec: number = nowSeconds(),
 ): { phase: string; at: number | undefined } | undefined {
   const phase = room.policy.lifecycle?.phases?.[phaseIndex(room, nowSec) + 1];
@@ -63,7 +63,7 @@ export function nextPhase(
  * The index in `phases` of the phase the room is in at `nowSec`: the walk the server's op gate
  * makes. The index stays 0 for a lifecycle with no phases, which then names no phase.
  */
-function phaseIndex(room: ClockedRoom, nowSec: number): number {
+function phaseIndex(room: Pick<Room, "policy" | "state">, nowSec: number): number {
   const phases = room.policy.lifecycle?.phases ?? [];
   let index = 0;
   for (const next of phases.slice(1)) {
@@ -75,7 +75,7 @@ function phaseIndex(room: ClockedRoom, nowSec: number): number {
 }
 
 /** The start time of `phase`: the number in `state` under the key `transitions` names for it. */
-function phaseStart(room: ClockedRoom, phase: string): number | undefined {
+function phaseStart(room: Pick<Room, "policy" | "state">, phase: string): number | undefined {
   const key = room.policy.lifecycle?.transitions?.[phase];
   const at = key === undefined ? undefined : room.state[key];
   return typeof at === "number" ? at : undefined;
@@ -96,7 +96,10 @@ function phaseStart(room: ClockedRoom, phase: string): number | undefined {
  * @param nowSec - The time in seconds since the Unix epoch. Defaults to the device clock.
  * @returns The reactions that count, in ledger order.
  */
-export function activeReactions(room: ClockedRoom, nowSec: number = nowSeconds()): Reaction[] {
+export function activeReactions(
+  room: Pick<Room, "policy" | "state">,
+  nowSec: number = nowSeconds(),
+): Reaction[] {
   const stored = room.state["reactions"];
   if (!Array.isArray(stored)) return [];
   const ttl = room.policy.ops?.["react"]?.ttl;
