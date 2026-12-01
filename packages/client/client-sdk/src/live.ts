@@ -9,7 +9,10 @@
  * live in ./liveApply.ts; ordering a room's deltas is the caller's (see `subscribeRoom`).
  */
 import {
+  cellsSubscribeSchema,
   formatUnderstands,
+  LIVE_CELL_PRECISION,
+  MAX_WATCHED_CELLS,
   type LiveEvent,
   type MailboxMessage,
   type MapDelta,
@@ -121,9 +124,26 @@ export function liveChannel(config: LiveConfig) {
     cellsToWatch: () => string[],
     onMap: (delta: MapDelta) => void,
     onReconnect?: () => void,
+    onRefused?: (cells: string[]) => void,
   ): LiveSocket {
+    checkLiveCells(cellsToWatch());
     const socket = open(origin);
-    onEveryConnect(socket, () => pushCells(socket, cellsToWatch()), onReconnect);
+    // A later set is reported, not thrown: a throw here would land in the socket library's event
+    // loop, not the caller's. The server's ack is `{ ok: false }` for a set it refuses.
+    onEveryConnect(
+      socket,
+      () => {
+        const cells = cellsToWatch();
+        if (whyRefused(cells) !== undefined) {
+          onRefused?.(cells);
+          return;
+        }
+        socket.emit("setCells", { cells }, (ack: { ok?: unknown } | undefined) => {
+          if (ack?.ok === false) onRefused?.(cells);
+        });
+      },
+      onReconnect,
+    );
     socket.on("map", onMap);
     return socket;
   }
@@ -170,11 +190,31 @@ function onEveryConnect(socket: LiveSocket, onConnect: () => void, onReconnect?:
 /**
  * Send a new set of watched cells on an open map socket, after the player pans or zooms the map.
  *
- * The set replaces the previous one, and a server accepts at most 256 cells. Nothing is sent while
- * the socket is disconnected, since the socket sends `cellsToWatch()` itself when it reconnects.
+ * The set replaces the previous one. A server takes at most 256 cells, each a geohash of 5
+ * characters, which is what `liveCellsForView` in `@beaconsgg/geo` makes. Nothing is sent while the
+ * socket is disconnected, since the socket sends `cellsToWatch()` itself when it reconnects.
+ *
+ * @throws `RangeError` when `cells` holds more than 256 cells or a cell that isn't 5 characters
+ * long. The server refuses such a set whole and keeps watching the old cells.
  */
 export function pushCells(socket: LiveSocket, cells: string[]): void {
+  checkLiveCells(cells);
   if (socket.connected) socket.emit("setCells", { cells });
+}
+
+/** Throw the `RangeError` of {@link pushCells} for a set of cells the server would refuse. */
+function checkLiveCells(cells: string[]): void {
+  const why = whyRefused(cells);
+  if (why !== undefined) throw new RangeError(why);
+}
+
+/** Why a server would refuse `cells` as a watch set, or `undefined` when it takes the set. */
+function whyRefused(cells: string[]): string | undefined {
+  const parsed = cellsSubscribeSchema.safeParse({ cells });
+  if (parsed.success) return undefined;
+  const at = parsed.error.issues[0]?.path[1];
+  const which = typeof at === "number" ? `: ${JSON.stringify(cells[at])} is not one` : "";
+  return `the live map channel takes up to ${MAX_WATCHED_CELLS} geohash cells of ${LIVE_CELL_PRECISION} characters${which}`;
 }
 
 /**

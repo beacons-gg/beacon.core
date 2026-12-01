@@ -254,9 +254,11 @@ The client sends its full watched set on every pan or zoom:
 { "ok": true, "cells": 3 }
 ```
 
-Each `setCells` replaces the previous set, so no unsubscribe message exists. A socket that named a
-game in its handshake hears that game's rooms and scouts, plus what is open to every game. A socket
-that named no game hears everything in its cells.
+Every cell is a geohash of exactly 5 characters (`LIVE_CELL_PRECISION`). A set with any other cell
+or more than 256 cells is refused whole with `{ "ok": false }`, and the socket keeps the cells it
+had. Each `setCells` replaces the previous set, so no unsubscribe message exists. A socket that
+named a game in its handshake hears that game's rooms and scouts, plus what is open to every game. A
+socket that named no game hears everything in its cells.
 
 ### 6.2 Map deltas
 

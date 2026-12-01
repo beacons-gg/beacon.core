@@ -20,8 +20,11 @@ class FakeSocket implements LiveSocket {
     this.handlers.set(event, list);
     return this;
   }
-  emit(event: string, payload?: unknown): this {
+  /** The acknowledgement callbacks sent with `emit`, in order: call one to answer for the server. */
+  readonly acks: ((answer: unknown) => void)[] = [];
+  emit(event: string, payload?: unknown, ack?: (answer: unknown) => void): this {
     this.emitted.push([event, payload]);
+    if (ack) this.acks.push(ack);
     return this;
   }
   disconnect(): this {
@@ -163,11 +166,58 @@ describe("the map channel", () => {
 
   it("pushCells re-declares on an open socket and does nothing on a closed one", () => {
     const socket = new FakeSocket();
-    pushCells(socket, ["a"]);
+    pushCells(socket, ["u173z"]);
     expect(socket.emitted).toEqual([]);
     socket.fire("connect");
-    pushCells(socket, ["b"]);
-    expect(socket.emitted).toEqual([["setCells", { cells: ["b"] }]]);
+    pushCells(socket, ["u176b"]);
+    expect(socket.emitted).toEqual([["setCells", { cells: ["u176b"] }]]);
+  });
+
+  it("refuses a set the server would refuse, before anything is sent", () => {
+    const socket = new FakeSocket();
+    socket.fire("connect");
+    expect(() => pushCells(socket, ["u176b", "u173"])).toThrow(/"u173" is not one/);
+    expect(() => pushCells(socket, ["u173zz"])).toThrow(RangeError);
+    expect(() => pushCells(socket, ["u17a!"])).toThrow(RangeError); // not a geohash
+    expect(() => pushCells(socket, Array<string>(257).fill("u173z"))).toThrow(/256/);
+    expect(socket.emitted).toEqual([]);
+    pushCells(socket, []);
+    expect(socket.emitted).toEqual([["setCells", { cells: [] }]]);
+  });
+
+  it("subscribeMap checks the first set of cells and opens no socket for a bad one", () => {
+    const { connect, opened } = fakeConnect();
+    const client = createClient({ connect });
+    expect(() => client.subscribeMap("http://srv", () => ["u17"], vi.fn())).toThrow(RangeError);
+    expect(() => client.subscribeMap("http://srv", () => [5 as never], vi.fn())).toThrow(
+      RangeError,
+    );
+    expect(opened).toEqual([]);
+  });
+
+  it("subscribeMap reports a later set it can't send, and one the server refuses", () => {
+    const { connect, opened } = fakeConnect();
+    let cells = ["u173z"];
+    const onRefused = vi.fn();
+    createClient({ connect }).subscribeMap("http://srv", () => cells, vi.fn(), vi.fn(), onRefused);
+    const socket = opened[0]!.socket;
+
+    socket.fire("connect");
+    socket.acks[0]!({ ok: true, cells: 1 });
+    expect(onRefused).not.toHaveBeenCalled();
+
+    // A set the server would refuse is reported on reconnect and never sent.
+    cells = ["u173zz"];
+    socket.fire("connect");
+    expect(onRefused).toHaveBeenLastCalledWith(["u173zz"]);
+    expect(socket.emitted).toHaveLength(1);
+
+    // A set the server refuses for a reason of its own is reported from its ack.
+    cells = ["u176b"];
+    socket.fire("connect");
+    socket.acks[1]!({ ok: false });
+    expect(onRefused).toHaveBeenLastCalledWith(["u176b"]);
+    expect(onRefused).toHaveBeenCalledTimes(2);
   });
 });
 

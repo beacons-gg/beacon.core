@@ -1163,6 +1163,18 @@ describe("the throwing calls (an operator console's model)", () => {
     expect(down).toMatchObject({ name: "ServerError", status: 500, code: "x" });
   });
 
+  it("refuses a route path without a leading slash, before any request", async () => {
+    const fetch = vi.fn();
+    const client = createClient({ fetch });
+    for (const path of ["places/admin/atlas/inspect", "https://srv.example/x"]) {
+      await expect(client.getOrThrow(SRV, path)).rejects.toThrow(TypeError);
+      await expect(
+        client.postSignedOrThrow(SRV, path, wallet, { op: "admin.status", params: {} }),
+      ).rejects.toThrow(/starts with "\/"/);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("postSignedOrThrow signs and posts, throwing where postSigned would answer", async () => {
     const fetch = fetchReturning({ ok: true });
     await createClient({ fetch }).postSignedOrThrow(SRV, "/admin/status", wallet, {

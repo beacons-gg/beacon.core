@@ -1,4 +1,8 @@
-import { GEOHASH_RE, type LatLng } from "@beaconsgg/protocol-types";
+import {
+  GEOHASH_RE,
+  LIVE_CELL_PRECISION as WIRE_LIVE_CELL_PRECISION,
+  type LatLng,
+} from "@beaconsgg/protocol-types";
 import ngeohash from "ngeohash";
 
 /**
@@ -20,7 +24,8 @@ export const DEFAULT_PRECISION = 7;
  * doesn't change the watched cells. A placed object's index hash (at {@link DEFAULT_PRECISION}) has
  * its live cell as a prefix.
  */
-export const LIVE_CELL_PRECISION = 5;
+// A wire rule, so `@beaconsgg/protocol-types` owns the value and its `setCells` schema enforces it.
+export const LIVE_CELL_PRECISION = WIRE_LIVE_CELL_PRECISION;
 
 /**
  * The 32 geohash cells of precision 1, which together cover the whole world.

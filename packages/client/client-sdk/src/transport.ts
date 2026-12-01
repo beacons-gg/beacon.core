@@ -53,6 +53,21 @@ export function trimUrl(url: string): string {
 }
 
 /**
+ * The URL of a route on a server: `server` without its trailing slashes, then `path`.
+ *
+ * @throws `TypeError` when `path` doesn't start with `/`. A path without the slash would run into
+ * the host name, as in `https://example.orgplaces/...`.
+ */
+export function routeUrl(server: string, path: string): string {
+  if (!path.startsWith("/")) {
+    throw new TypeError(
+      `a route path starts with "/", such as "/places/admin/atlas/inspect": got ${JSON.stringify(path)}`,
+    );
+  }
+  return `${trimUrl(server)}${path}`;
+}
+
+/**
  * The server's code for a refusal: the `error` of an `{ok: false, error}` body, the shape every
  * Beacon refusal takes. Anything else, such as a proxy's page or a framework's
  * `{statusCode, error: "Not Found"}`, carries no code.
