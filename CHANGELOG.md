@@ -2,6 +2,20 @@
 
 The release notes on each GitHub Release list the pull requests in it. This file adds what a consumer has to do: the migration for a major, each deprecation with its replacement, and any other release that asks a consumer to act (`doc/core-compatibility.md` §9).
 
+## 1.8.0
+
+Release 1.8.0 adds profile removal (`doc/spec/identity.md` §6.3). Nothing is deprecated.
+
+- A game: `buildProfileRemoval` signs the player's request that one server drop the published
+  profile, and `client.removeProfile` sends the removal. Removals and profiles share one version
+  sequence, so store the removal's version as the profile's and publish the next profile above it.
+  `publishProfile` and `removeProfile` return the server's held `version` with `stale`.
+- A server: answer `POST /profiles/remove` with `acceptProfileRemoval`. Keep the account, the
+  version and the `revoked` list in place of the profile, with `removed` set, also for an account
+  you held nothing for. Pass that record to `acceptProfile` and `isDeviceRevoked`, which now take
+  it, and keep refusing its revoked devices after the player publishes again. Send the held
+  `version` with every `409` `stale` from either profile route.
+
 ## 1.4.0
 
 Release 1.4.0 adds `accept.mintedBy` and two checks in the client SDK. Nothing is deprecated.

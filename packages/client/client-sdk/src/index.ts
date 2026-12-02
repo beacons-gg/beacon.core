@@ -44,6 +44,7 @@ export {
   type MyReportsReply,
   type MailboxAckResult,
   type NewsRead,
+  type ProfileWriteResult,
 } from "./client";
 
 // ── live: the read-only sockets (opened through the client) and the pure delta rules ──

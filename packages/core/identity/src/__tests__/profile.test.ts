@@ -4,6 +4,7 @@ import {
   opEnvelopeSchema,
   profileBytes,
   profileDocSchema,
+  profileRemovalSchema,
   type DidKey,
   type ProfileDoc,
 } from "@beaconsgg/protocol-types";
@@ -12,9 +13,11 @@ import { PROFILE_OWNED_FIELDS } from "../profile-fields";
 import { describe, expect, it } from "vitest";
 import {
   acceptProfile,
+  acceptProfileRemoval,
   authorizeDevice,
   bestVerifiedProfile,
   buildProfile,
+  buildProfileRemoval,
   createAccount,
   createDevice,
   isDeviceRevoked,
@@ -22,6 +25,7 @@ import {
   signOp,
   verifyOp,
   verifyProfile,
+  verifyProfileRemoval,
 } from "../index";
 
 const ISSUED = "2026-06-29T00:00:00Z";
@@ -317,5 +321,83 @@ describe("bestVerifiedProfile — the fan-out selection rule (the fold of accept
     expect(bestVerifiedProfile(account.did, [v1, other, v2, null])?.displayName).toBe("New");
     expect(bestVerifiedProfile(account.did, [v1, tampered])?.displayName).toBe("Old");
     expect(bestVerifiedProfile(account.did, [null, other])).toBeNull();
+  });
+});
+
+describe("profile removal", () => {
+  const HOST = "beacon.example";
+  const account = createAccount();
+  const phone = createDevice();
+  const devices = [
+    { did: phone.did, auth: authorizeDevice(account, phone.did, { issued: ISSUED }) },
+  ];
+  const v1 = buildProfile(account, { version: 1, devices, displayName: "Alice" });
+  const v2 = buildProfile(account, { version: 2, devices: [], revoked: [phone.did] });
+
+  it("builds a strict, root-signed document", () => {
+    const removal = buildProfileRemoval(account, { version: 3, host: HOST });
+    expect(profileRemovalSchema.parse(removal)).toEqual(removal);
+    expect(removal).toMatchObject({
+      type: "profileRemoval",
+      id: account.did,
+      version: 3,
+      host: HOST,
+    });
+    expect(verifyProfileRemoval(removal)).toBe(true);
+    // Strict: nobody stores a removal, so a field this build doesn't know is refused, signed or not.
+    const { proof: _proof, ...body } = removal;
+    expect(verifyProfileRemoval(resign(account, { ...body, reason: "left" }))).toBe(false);
+  });
+
+  it("refuses a tampered, foreign-signed or mistyped document", () => {
+    const removal = buildProfileRemoval(account, { version: 3, host: HOST });
+    expect(verifyProfileRemoval({ ...removal, version: 4 })).toBe(false);
+    expect(verifyProfileRemoval({ ...removal, host: "other.example" })).toBe(false);
+    const other = createAccount();
+    expect(verifyProfileRemoval({ ...removal, id: other.did })).toBe(false);
+    // A profile is never a removal, even signed by the right root.
+    expect(verifyProfileRemoval(v2)).toBe(false);
+    const { proof: _proof, ...body } = removal;
+    expect(verifyProfileRemoval(resign(account, { ...body, type: "profile" }))).toBe(false);
+    expect(verifyProfileRemoval(null)).toBe(false);
+  });
+
+  it("accepts only a removal for this host that passes the held version", () => {
+    const removal = buildProfileRemoval(account, { version: 3, host: HOST });
+    expect(acceptProfileRemoval(v2, removal, HOST)).toEqual({ ok: true, removal });
+    expect(acceptProfileRemoval(v2, removal, "BEACON.example")).toEqual({ ok: true, removal });
+    expect(acceptProfileRemoval(v2, removal, "other.example")).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    // Nothing held, or another account's profile, sets no floor: the removal leaves one.
+    expect(acceptProfileRemoval(undefined, removal, HOST)).toEqual({ ok: true, removal });
+    const foreign = buildProfile(createAccount(), { version: 9, devices: [] });
+    expect(acceptProfileRemoval(foreign, removal, HOST)).toEqual({ ok: true, removal });
+    const early = buildProfileRemoval(account, { version: 2, host: HOST });
+    expect(acceptProfileRemoval(v2, early, HOST)).toEqual({ ok: false, reason: "stale" });
+  });
+
+  it("takes the same removal again, so a retry after a lost reply succeeds", () => {
+    const removal = buildProfileRemoval(account, { version: 3, host: HOST });
+    const kept = { id: account.did, version: 3, removed: true };
+    expect(acceptProfileRemoval(kept, removal, HOST)).toEqual({ ok: true, removal });
+    // The same version over a live profile is no retry: that version is the profile's.
+    expect(acceptProfileRemoval({ id: account.did, version: 3 }, removal, HOST)).toEqual({
+      ok: false,
+      reason: "stale",
+    });
+  });
+
+  it("shares one version sequence with profiles, so neither can be replayed past the other", () => {
+    const removal = buildProfileRemoval(account, { version: 3, host: HOST });
+    // What a server keeps after the removal: the account, the version and the revocations.
+    const kept = { id: account.did, version: 3, removed: true, revoked: v2.revoked };
+    expect(acceptProfile(kept, v1)).toEqual({ ok: false, reason: "stale" });
+    expect(acceptProfile(kept, v2)).toEqual({ ok: false, reason: "stale" });
+    expect(isDeviceRevoked(kept, phone.did)).toBe(true);
+    const v4 = buildProfile(account, { version: 4, devices: [], displayName: "Back" });
+    expect(acceptProfile(kept, v4).ok).toBe(true);
+    expect(acceptProfileRemoval(v4, removal, HOST)).toEqual({ ok: false, reason: "stale" });
   });
 });

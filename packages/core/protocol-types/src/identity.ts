@@ -162,6 +162,40 @@ export type ProfileDoc = z.infer<typeof profileDocSchema>;
 export const profileDocReadSchema = readVariant(profileDocSchema);
 
 /**
+ * Validates a {@link ProfileRemoval}, refusing unknown fields. A removal is a request that only a
+ * server reads and nobody stores or serves, so the strict schema is also the read.
+ *
+ * Spec: `doc/spec/identity.md` §6.3.
+ */
+export const profileRemovalSchema = z
+  .object({
+    /** Always `profileRemoval`, so the signed bytes never pass for a profile. */
+    type: z.literal("profileRemoval"),
+    /** The account root whose profile the server drops. */
+    id: didKeySchema,
+    /**
+     * Higher than the version the server holds. Removals and profiles share one version sequence,
+     * so the server's high-water mark becomes this version.
+     */
+    version: z.number().int().nonnegative(),
+    /** The `host` of the server the removal is for, from the server's descriptor. */
+    host: z.string().min(1).max(261), // a DNS name of up to 253 characters and a port
+    /** The account root's self-signature over the rest of the document. */
+    proof: proofSchema,
+  })
+  .strict();
+/**
+ * A player's signed request that one server drop the player's published profile.
+ *
+ * Build one with `buildProfileRemoval` in `@beaconsgg/identity` and send it with
+ * `client.removeProfile`. The server keeps only the account, the version and the revoked devices,
+ * so a revoked device stays revoked and an old copy of the profile can't be published again.
+ *
+ * Spec: `doc/spec/identity.md` §6.3.
+ */
+export type ProfileRemoval = z.infer<typeof profileRemovalSchema>;
+
+/**
  * The largest profile a server accepts: 65,536 bytes (64 KiB) of canonical JSON, as
  * {@link profileBytes} counts them.
  *

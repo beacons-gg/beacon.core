@@ -154,6 +154,7 @@
 . type Policy
 . type ProfileDevice
 . type ProfileDoc
+. type ProfileRemoval
 . type Proof
 . type ReactParams
 . type Reaction
@@ -472,6 +473,7 @@
 . value profileDeviceSchema
 . value profileDocReadSchema
 . value profileDocSchema
+. value profileRemovalSchema
 . value proofSchema
 . value reactParamsSchema
 . value reactionKindSchema
