@@ -38,6 +38,12 @@ import {
   profileDocReadSchema,
   type AccessStatus,
   type DidKey,
+  type MyReport,
+  type ReportReason,
+  type ReportTarget,
+  type ReportsMineParams,
+  reportsFileResultReadSchema,
+  reportsMineResultReadSchema,
   type DiscoveryResponse,
   type GeocodeResult,
   type MailboxMessage,
@@ -280,6 +286,37 @@ export interface AccessReply {
   /** Where the player stands: `member`, `pending`, `declined` or `none`. */
   status?: AccessStatus;
   /** The refusal code, such as `denied` from a `private` server. */
+  error?: string;
+  /** The server's explanation of a refusal, in English. */
+  message?: string;
+}
+
+/** A schema the client reads a reply with: what its `safeParse` returns is all the client uses. */
+type ReadSchema<T> = {
+  safeParse(value: unknown): { success: true; data: T } | { success: false };
+};
+
+/** The result of `client.report`: the new report's id, or the server's refusal. */
+export interface ReportReply {
+  /** `true` when the server recorded the report. */
+  ok: boolean;
+  /** The report's ULID. */
+  id?: string;
+  /** The refusal code, such as `invalid` for a target the server doesn't hold. */
+  error?: string;
+  /** The server's explanation of a refusal, in English. */
+  message?: string;
+}
+
+/** The result of `client.fetchMyReports`: the player's reports, or the server's refusal. */
+export interface MyReportsReply {
+  /** `true` when the server answered with the reports. */
+  ok: boolean;
+  /** The player's reports on the server, the latest filed first. */
+  reports?: MyReport[];
+  /** The `cursor` that asks for the next page. Absent on the last page. */
+  nextCursor?: string | undefined;
+  /** The refusal code. */
   error?: string;
   /** The server's explanation of a refusal, in English. */
   message?: string;
@@ -685,10 +722,7 @@ export function createClient(config: ClientConfig = {}) {
    * `safeParse`d, and a body that is not JSON or not of the read's shape is a fault too, so `null`
    * never stands for a reply the server did not mean.
    */
-  async function readLocation<T>(
-    url: string,
-    schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
-  ): Promise<T | null> {
+  async function readLocation<T>(url: string, schema: ReadSchema<T>): Promise<T | null> {
     return answerOrAbsent(await request(url), "unknownRoute", (body) => {
       const parsed = schema.safeParse(body);
       return parsed.success ? parsed.data : undefined;
@@ -769,30 +803,80 @@ export function createClient(config: ClientConfig = {}) {
     return postSigned(server, "/mailbox", wallet, { op: "mailbox.send", params: { to, body } });
   }
 
-  // Read through the read twin, so a player never shows as admitted on a value this build cannot read.
-  async function postAccess(
+  // A signed op whose answer is read through `schema`, a read twin, and whose refusal is returned. A
+  // body the twin cannot read is no answer, so a fault.
+  async function postSignedRead<T>(
     server: string,
     path: string,
     wallet: Wallet,
     intent: { op: string; params: Record<string, unknown> },
-  ): Promise<AccessReply> {
+    schema: ReadSchema<T>,
+  ): Promise<T> {
     const url = routeUrl(server, path);
     const res = await request(url, jsonPost(signFor(wallet, intent)));
-    return answerOrRefusal<AccessReply, AccessReply>(res, (body) => {
-      const read = accessResultReadSchema.safeParse(body);
+    return answerOrRefusal<T, T>(res, (body) => {
+      const read = schema.safeParse(body);
       return read.success ? read.data : undefined;
     });
   }
 
+  // Read through the read twin, so a player never shows as admitted on a value this build cannot read.
   function requestAccess(server: string, wallet: Wallet, note?: string): Promise<AccessReply> {
-    return postAccess(server, "/access/request", wallet, {
-      op: "access.request",
-      params: note ? { note } : {}, // an empty note is no note, not a refused request
-    });
+    return postSignedRead<AccessReply>(
+      server,
+      "/access/request",
+      wallet,
+      {
+        op: "access.request",
+        params: note ? { note } : {}, // an empty note is no note, not a refused request
+      },
+      accessResultReadSchema,
+    );
   }
 
   function fetchAccess(server: string, wallet: Wallet): Promise<AccessReply> {
-    return postAccess(server, "/access/status", wallet, { op: "access.status", params: {} });
+    return postSignedRead<AccessReply>(
+      server,
+      "/access/status",
+      wallet,
+      { op: "access.status", params: {} },
+      accessResultReadSchema,
+    );
+  }
+
+  function report(
+    server: string,
+    wallet: Wallet,
+    target: ReportTarget,
+    reason: ReportReason,
+    note?: string,
+  ): Promise<ReportReply> {
+    return postSignedRead<ReportReply>(
+      server,
+      "/reports",
+      wallet,
+      {
+        op: "reports.file",
+        params: { target, reason, ...(note ? { note } : {}) }, // an empty note is no note
+      },
+      reportsFileResultReadSchema,
+    );
+  }
+
+  // Read through the read twin, so a report about a target this build cannot read is left out and
+  // an unknown state reads as `open`.
+  function fetchMyReports(
+    server: string,
+    wallet: Wallet,
+    params: ReportsMineParams = {},
+  ): Promise<MyReportsReply> {
+    return postSignedRead<MyReportsReply>(
+      server,
+      "/reports/mine",
+      wallet,
+      { op: "reports.mine", params: { ...params } },
+      reportsMineResultReadSchema,
+    );
   }
 
   // A fresh nonce every call: the server answers a reused read nonce with 409 instead of replaying a
@@ -1237,6 +1321,42 @@ export function createClient(config: ClientConfig = {}) {
      * ({@link isFault}): {@link ServerError}, {@link RequestTimeoutError} or {@link NetworkError}.
      */
     fetchAccess,
+    /**
+     * Report a player, room, item, media file or scout to the operator of `server`, signed by
+     * `wallet` and naming this client's game. The server must offer the `reports` service
+     * (`REPORTS_MARKER`).
+     *
+     * The server keeps a snapshot of the target as it is now. The player has one open report per
+     * target. Reporting the same target again while that report is open replaces its reason and
+     * note and returns the same `id`. Any account the server hasn't blocked may report, whether or
+     * not it is a member.
+     *
+     * @param target - What the report is about (`ReportTarget`). A room or an item names the room
+     * by its `unique@host` id, and the server refuses a host that isn't its own.
+     * @param reason - Why, such as `harassment` (`REPORT_REASONS`).
+     * @param note - Details for the operator, up to 500 characters (`MAX_REPORT_NOTE`). An empty
+     * note is sent as none.
+     * @returns On success `id` is the report's ULID. A refusal is returned as `{ ok: false, error }`,
+     * such as `invalid` for a target the server doesn't hold or `rateLimited`.
+     * @throws {@link ApiError} with the code `writeLocked` from a locked server, and a fault
+     * ({@link isFault}): {@link ServerError}, {@link RequestTimeoutError} or {@link NetworkError}.
+     */
+    report,
+    /**
+     * List the reports the `wallet` account filed on `server`, the latest filed first, with the
+     * `state` of each: `open`, `actioned` or `dismissed`. The list comes one page at a time.
+     *
+     * The operator's note and the action taken are never shown to the player. A report about a
+     * target type this build doesn't know is left out, and an unknown state reads as `open`.
+     *
+     * @param params - An optional `limit` from 1 to 100 and a `cursor`: the previous page's
+     * `nextCursor`. The server picks the page size when `limit` is absent.
+     * @returns The page, with `nextCursor` when another page follows. A refusal is returned as
+     * `{ ok: false, error }`.
+     * @throws {@link ApiError} with the code `writeLocked` from a locked server, and a fault
+     * ({@link isFault}): {@link ServerError}, {@link RequestTimeoutError} or {@link NetworkError}.
+     */
+    fetchMyReports,
     /**
      * Send a message to the account `to` through the mailbox on `server`.
      *

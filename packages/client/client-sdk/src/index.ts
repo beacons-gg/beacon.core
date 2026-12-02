@@ -40,6 +40,8 @@ export {
   type MailboxSendResult,
   type MailboxFetchResult,
   type AccessReply,
+  type ReportReply,
+  type MyReportsReply,
   type MailboxAckResult,
   type NewsRead,
 } from "./client";

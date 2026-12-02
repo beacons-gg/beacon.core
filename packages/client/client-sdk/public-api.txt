@@ -17,10 +17,12 @@
 . type MapState
 . type MediaPutResult
 . type MyProposalsResult
+. type MyReportsReply
 . type NewsRead
 . type PassphraseVault
 . type PlaceResult
 . type ProposeResult
+. type ReportReply
 . type RetryOptions
 . type RouteOptions
 . type ScoutReportInput

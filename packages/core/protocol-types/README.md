@@ -61,6 +61,7 @@ type unless the entry says otherwise.
 | `ParsedGlobalId`                                   | The `{ unique, host }` interface.                                                                                                                                                                                                                                                         |
 | `parseGlobalId(id)`                                | Splits `unique@host` and **throws** on a malformed id.                                                                                                                                                                                                                                     |
 | `formatGlobalId(parts)`                            | Builds `unique@host` from its parts.                                                                                                                                                                                                                                                      |
+| `cursorSchema` / `Cursor`, `pageParamsShape` | A paged read's opaque `cursor` and `nextCursor`, and the params fields to spread: `cursor` and a `limit` of 1 to 100. |
 | `serverForHost(host, servers)`                     | The client's router. Returns the configured server URL that serves a `@host`. The match on the authority is exact to stop spoofing. The fallback is `originForHost(host)`: `https`, or `http` for a local or private host.                                                                                                                    |
 
 ### `identity.ts`: identity and profile
@@ -169,6 +170,26 @@ The wire shapes for uploads (`media.put`) are in `media.ts`.
 | `adminAccessFetchParamsSchema`, `adminAccessFetchResultSchema` | `admin.access.fetch`: an optional `status` filter, and the `entries`. |
 | `adminAccessDidParamsSchema`, `adminAccessEntryResultSchema` | `admin.access.add`, `admin.access.decline` and `admin.access.remove`: a `did` and an optional `reason`. Add and decline reply with the `entry`. |
 | `adminAccessAdmitAllParamsSchema`, `adminAccessAdmitAllResultSchema` | `admin.access.admitAll`: makes a member of every account with a profile on the server, and replies with the count `added`. |
+
+### `reports.ts`: player reports
+
+| Export | What |
+| ------ | ---- |
+| `REPORTS_MARKER` | The `reports` service a server lists when it takes `reports.file` at `POST /reports` and `reports.mine` at `POST /reports/mine`. |
+| `reportTargetSchema` / `ReportTarget` | What a report is about. The `type` is `player`, `room`, `item`, `media` or `scout`. A room is named by its `unique@host` id. The server refuses a room on another host and matches targets on the `unique` part. |
+| `REPORT_REASONS`, `reportReasonSchema` | Why a player reports: `harassment`, `hate`, `sexual`, `violence`, `spam`, `cheating`, `illegal` or `other`. |
+| `REPORT_STATES`, `reportStateSchema` | Where a report stands: `open`, `actioned` or `dismissed`. |
+| `REPORT_ACTIONS`, `reportActionSchema` | What an admin did when resolving: `none`, `roomRemoved`, `mediaRemoved` or `playerBlocked`. |
+| `REPORT_ACTION_FOR` | The one action that resolves each target type as `actioned`. A scout's is `playerBlocked`, which blocks its owner. |
+| `MAX_REPORT_NOTE`, `reportNoteSchema` | A player's note on a report: 1 to 500 characters. |
+| `reportsFileParamsSchema`, `reportsFileResultSchema` | `reports.file`: a `target` and a `reason` with an optional `note`. The reply is the report's `id`. Filing again while the report is open keeps its `id` and replaces the reason and note. |
+| `reportsMineParamsSchema`, `reportsMineResultSchema` | `reports.mine`: the signing player's reports one page at a time with `cursor` and `limit`. |
+| `myReportSchema` / `MyReport` | One report as its reporter reads it: the `state` and times without the operator's note. |
+| `MAX_REPORT_SNAPSHOT_BYTES`, `reportSnapshotFits` | The bound on a snapshot: 64 KiB of canonical JSON. A server checks the snapshot it builds, and a reader takes what a server sends. |
+| `reportSnapshotSchema` / `ReportSnapshot` | The target as the server held it at filing, as a JSON object. |
+| `adminReportsFetchParamsSchema`, `adminReportsFetchResultSchema` | `admin.reports.fetch` (in `admin.ts`): a page of reports filtered by `state` and `target`. |
+| `adminReportSchema` / `AdminReport` | One report as an admin reads it. The report adds three fields to the player's: `reporter`, `game` and `snapshot`. A resolved report has its `resolution`. |
+| `adminReportsResolveParamsSchema`, `adminReportsResolveResultSchema` | `admin.reports.resolve` (in `admin.ts`): closes every open report on a `target` as `actioned` or `dismissed`. The `action` must be the target's `REPORT_ACTION_FOR`, and the reply is the count `resolved`. |
 
 ### `scout.ts`: the signed scout report
 
@@ -292,6 +313,7 @@ model (beacon.server `doc/spec/places.md`).
 | Export                 | What                                                                                                  |
 | ---------------------- | ----------------------------------------------------------------------------------------------------- |
 | `canonicalJson(value)` | JCS-style canonical form, the exact bytes that signing covers. The function **throws** on `undefined`. |
+| `canonicalJsonFits(value, maxBytes)` | Whether a value's canonical form fits in `maxBytes` bytes of UTF-8. A value with no canonical form doesn't fit. `scoutConfigFits` and `reportSnapshotFits` use it. |
 
 ### `@beaconsgg/protocol-types/server`: the helpers only a server needs
 
@@ -364,6 +386,9 @@ the strict schema declares the choice where the field is (`read.ts`):
 - the places list and the taxonomy leave out a row they can't read (`rowsDroppedOnRead`);
 - a place's optional `geometry` reads as absent (`absentOnRead`);
 - a descriptor's `accessLevel` reads as `private` (`readAsOnRead`).
+- a player's own reports leave out a report about a target type they can't read
+  (`rowsDroppedOnRead`). An unknown reason reads as `other` and an unknown state as `open`
+  (`readAsOnRead`).
 
 `readAccessLevel` gives the same answer for the raw signed body that a verifier narrows. That body
 is typed `ReceivedDescriptor`, so nothing can read the level as the enum without `readAccessLevel`.

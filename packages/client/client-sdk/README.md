@@ -40,6 +40,8 @@ destructure them and export them again under its own names. The client covers th
 - publishing and fetching a profile;
 - `requestAccess` and `fetchAccess`, to ask to join a server at the `request` level and to read
   where the player stands;
+- `report` and `fetchMyReports`, to report something to a server's operator and to read the state
+  of the player's reports;
 - `probeDevice` and `addServer`. `probeDevice` answers `allowed`, `revoked`, `blocked` or `unknown`
   for the player's device.
 

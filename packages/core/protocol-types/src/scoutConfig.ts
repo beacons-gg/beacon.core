@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { canonicalJson } from "./jcs";
+import { canonicalJsonFits } from "./jcs";
 
 /**
  * Scout **type config**: the game-defined object a scout is minted with. The config is baked at
@@ -54,21 +54,8 @@ export type ScoutConfig = z.infer<typeof scoutConfigSchema>;
  *
  * A server holds every relayed scout in memory, so a `report` is the one place the limit is
  * enforced, and a reader takes what a server sends. A `1e400` parses to `Infinity`, which is
- * refused instead of failing the request. The native length is checked first: that length equals
- * the canonical form's length in UTF-16 units, which is never more than its UTF-8 bytes, so an
- * oversized body is refused without canonicalizing it.
+ * refused instead of failing the request. The check is {@link canonicalJsonFits}.
  */
 export function scoutConfigFits(config: unknown): boolean {
-  let json: string | undefined;
-  try {
-    json = JSON.stringify(config);
-  } catch {
-    return false;
-  }
-  if (json === undefined || json.length > MAX_SCOUT_CONFIG_BYTES) return false;
-  try {
-    return new TextEncoder().encode(canonicalJson(config)).length <= MAX_SCOUT_CONFIG_BYTES;
-  } catch {
-    return false;
-  }
+  return canonicalJsonFits(config, MAX_SCOUT_CONFIG_BYTES);
 }
