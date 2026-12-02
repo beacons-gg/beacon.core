@@ -10,7 +10,8 @@ Release 1.8.0 adds profile removal (`doc/spec/identity.md` §6.3). Nothing is de
   profile, and `client.removeProfile` sends the removal. Removals and profiles share one version
   sequence, so store the removal's version as the profile's and publish the next profile above it.
   `publishProfile` and `removeProfile` return the server's held `version` with `stale`.
-- A server: answer `POST /profiles/remove` with `acceptProfileRemoval`. Keep the account, the
+- A server: answer `POST /profiles/remove` with `acceptProfileRemoval`, and refuse a body over
+  `MAX_PROFILE_REMOVAL_BYTES` first. Keep the account, the
   version and the `revoked` list in place of the profile, with `removed` set, also for an account
   you held nothing for. Pass that record to `acceptProfile` and `isDeviceRevoked`, which now take
   it, and keep refusing its revoked devices after the player publishes again. Send the held

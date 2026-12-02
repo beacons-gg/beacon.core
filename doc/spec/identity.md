@@ -359,8 +359,8 @@ hold:
 - **A removal names one server.** A server refuses a removal whose `host` isn't its own, so a
   removal sent to one server can't be replayed to another. The comparison ignores case.
 - **A removal has no fields beyond these five.** Nobody stores or serves a removal, so a server
-  refuses a field it doesn't know. A server also refuses a removal over 4 KiB of JSON as `413`
-  `tooLarge`.
+  refuses a field it doesn't know. A server also refuses a removal over 4 KiB of canonical JSON
+  (`MAX_PROFILE_REMOVAL_BYTES`) as `413` `tooLarge`.
 - **Removals and profiles share one version sequence.** A removal must pass the version the server
   holds, and a later profile must pass the removal's version. Neither a copy of the old profile nor
   a replayed removal can then undo the newer document. The same removal sent again is accepted, so a
@@ -380,13 +380,13 @@ hold:
 - **A removal is a separate document, never a profile field.** `buildProfile` carries fields it
   doesn't own into the next version, so an older build would republish a field that meant removal.
 
-`POST /profiles/remove` answers `200` with the account and the version, or a refusal:
+`POST /profiles/remove` answers `201` with the account and the version, or a refusal:
 
 | Status | Code          | When                                                     |
 | ------ | ------------- | -------------------------------------------------------- |
 | `400`  | `invalid`     | Bad shape, bad signature or another host.                |
 | `409`  | `stale`       | The version doesn't pass the held one, which it carries. |
-| `413`  | `tooLarge`    | The removal is over 4 KiB of JSON.                       |
+| `413`  | `tooLarge`    | The removal is over 4 KiB of canonical JSON.             |
 | `503`  | `writeLocked` | The server is locked read-only.                          |
 
 The route takes the same write rate limit as `POST /profiles`. A blocked account may still remove

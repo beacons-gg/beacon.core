@@ -196,6 +196,14 @@ export const profileRemovalSchema = z
 export type ProfileRemoval = z.infer<typeof profileRemovalSchema>;
 
 /**
+ * The largest profile removal a server accepts: 4,096 bytes of canonical JSON, as
+ * {@link profileBytes} counts them. A removal `buildProfileRemoval` makes is under 600 bytes. The
+ * cap keeps a padded body from being canonicalized for its signature check. Spec:
+ * `doc/spec/identity.md` §6.3.
+ */
+export const MAX_PROFILE_REMOVAL_BYTES = 4096;
+
+/**
  * The largest profile a server accepts: 65,536 bytes (64 KiB) of canonical JSON, as
  * {@link profileBytes} counts them.
  *

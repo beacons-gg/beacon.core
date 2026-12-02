@@ -5,6 +5,7 @@ import {
   profileBytes,
   profileDocSchema,
   profileRemovalSchema,
+  MAX_PROFILE_REMOVAL_BYTES,
   type DidKey,
   type ProfileDoc,
 } from "@beaconsgg/protocol-types";
@@ -344,6 +345,9 @@ describe("profile removal", () => {
       host: HOST,
     });
     expect(verifyProfileRemoval(removal)).toBe(true);
+    // Even made out to the longest host the schema takes, a removal stays well under the cap.
+    const longest = buildProfileRemoval(account, { version: 3, host: "h".repeat(261) });
+    expect(profileBytes(longest)).toBeLessThan(MAX_PROFILE_REMOVAL_BYTES / 4);
     // Strict: nobody stores a removal, so a field this build doesn't know is refused, signed or not.
     const { proof: _proof, ...body } = removal;
     expect(verifyProfileRemoval(resign(account, { ...body, reason: "left" }))).toBe(false);
