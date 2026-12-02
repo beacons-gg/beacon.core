@@ -444,6 +444,66 @@ describe("signed writes", () => {
     await expect(odd.fetchAccess(SRV, wallet)).rejects.toBeInstanceOf(ServerError);
   });
 
+  describe("reports", () => {
+    const room = { type: "room", room: "r1@srv" } as const;
+    const mine = {
+      id: N1,
+      target: room,
+      reason: "spam",
+      state: "open",
+      filedAt: "2026-12-01T10:00:00Z",
+    };
+
+    it("report signs reports.file under this client's game and reads the reply", async () => {
+      const fetch = fetchReturning({ ok: true, id: N1, later: 1 });
+      const client = createClient({ fetch, game: "kites" });
+      expect(await client.report(SRV, wallet, room, "spam", "posts ads")).toEqual({
+        ok: true,
+        id: N1,
+      });
+      await client.report(SRV, wallet, { type: "player", did: wallet.account.did }, "hate", "");
+      expect(sent(fetch).url).toBe(`${SRV}/reports`);
+      const env = envelope(fetch);
+      expect(env).toMatchObject({
+        op: "reports.file",
+        game: "kites",
+        params: { target: room, reason: "spam", note: "posts ads" },
+      });
+      expect(verifyOp(env).ok).toBe(true);
+      expect(envelope(fetch, 1).params).toEqual({
+        target: { type: "player", did: wallet.account.did },
+        reason: "hate",
+      });
+    });
+
+    it("fetchMyReports signs reports.mine and reads the list through its read twin", async () => {
+      const guild = { ...mine, target: { type: "guild", id: "g" } };
+      const later = { ...mine, reason: "scam", state: "escalated", extra: true };
+      const fetch = fetchReturning({ ok: true, reports: [guild, later], nextCursor: "next" });
+      const client = createClient({ fetch, game: "kites" });
+      const res = await client.fetchMyReports(SRV, wallet);
+      expect(res).toEqual({
+        ok: true,
+        reports: [{ ...mine, reason: "other" }],
+        nextCursor: "next",
+      });
+      expect(sent(fetch).url).toBe(`${SRV}/reports/mine`);
+      expect(envelope(fetch)).toMatchObject({ op: "reports.mine", game: "kites", params: {} });
+      await client.fetchMyReports(SRV, wallet, { cursor: "next", limit: 20 });
+      expect(envelope(fetch, 1).params).toEqual({ cursor: "next", limit: 20 });
+    });
+
+    it("hand back a refusal as their result, and throw a body that is no answer", async () => {
+      const refused = { ok: false, error: "invalid", message: "no such room" };
+      const client = createClient({ fetch: fetchReturning(refused, 400) });
+      expect(await client.report(SRV, wallet, room, "spam")).toEqual(refused);
+      expect(await client.fetchMyReports(SRV, wallet)).toEqual(refused);
+      const odd = createClient({ fetch: fetchReturning({ ok: true }) });
+      await expect(odd.report(SRV, wallet, room, "spam")).rejects.toBeInstanceOf(ServerError);
+      await expect(odd.fetchMyReports(SRV, wallet)).rejects.toBeInstanceOf(ServerError);
+    });
+  });
+
   it("the mailbox ops post to their standalone routes", async () => {
     const fetch = fetchReturning({ ok: true });
     const client = createClient({ fetch });

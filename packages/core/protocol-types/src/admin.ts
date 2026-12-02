@@ -4,7 +4,24 @@ import { accessNoteSchema, accessStatusSchema } from "./access";
 import { serverAccessLevelSchema, serverDescriptorSchema } from "./discovery";
 import { mediaHashSchema } from "./media";
 import { newsContentSchema, newsPostSchema } from "./news";
-import { didKeySchema, globalIdSchema, isoTimestampSchema, ulidSchema } from "./primitives";
+import {
+  cursorSchema,
+  didKeySchema,
+  gameSlugSchema,
+  globalIdSchema,
+  isoTimestampSchema,
+  pageParamsShape,
+  ulidSchema,
+} from "./primitives";
+import {
+  REPORT_ACTION_FOR,
+  reportActionSchema,
+  reportNoteSchema,
+  reportReasonSchema,
+  reportSnapshotSchema,
+  reportStateSchema,
+  reportTargetSchema,
+} from "./reports";
 
 // Admin wire shapes (the server's admin API spec, beacon.server `doc/spec/admin-api.md`), for
 // operator console authors. Each admin request is a signed `OpEnvelope` (beacon.server
@@ -56,6 +73,11 @@ export const adminStatusCountsSchema = z
      * from a server too old to take requests.
      */
     accessPending: z.number().int().nonnegative().optional(),
+    /**
+     * Player reports no admin has resolved yet (`admin.reports.fetch`). Absent from a server too
+     * old to take reports.
+     */
+    reportsOpen: z.number().int().nonnegative().optional(),
   })
   .strict();
 /**
@@ -307,8 +329,7 @@ export const adminAccessAdmitAllResultReadSchema = readVariant(adminAccessAdmitA
  */
 export const adminMediaListParamsSchema = z
   .object({
-    cursor: z.string().min(1).optional(),
-    limit: z.number().int().min(1).max(100).optional(),
+    ...pageParamsShape,
     owner: didKeySchema.optional(),
     type: z.string().min(1).max(128).optional(),
     reviewed: z.enum(["reviewed", "unreviewed"]).optional(),
@@ -361,7 +382,7 @@ export type MediaListItem = z.infer<typeof mediaListItemSchema>;
 export const adminMediaListSchema = z
   .object({
     items: z.array(mediaListItemSchema),
-    nextCursor: z.string().min(1).optional(),
+    nextCursor: cursorSchema.optional(),
   })
   .strict();
 /**
@@ -644,3 +665,155 @@ export const adminNewsFetchResultSchema = z
 export type AdminNewsFetchResult = z.infer<typeof adminNewsFetchResultSchema>;
 /** {@link AdminNewsFetchResult} as a console reads it. */
 export const adminNewsFetchResultReadSchema = readVariant(adminNewsFetchResultSchema);
+
+// ── Reports: what players filed about a player, room, item, media file or scout (`reports.ts`) ──
+// An operator acts on every report, so nothing here degrades on read: a value this build doesn't
+// know fails the read instead of showing as another one, as `admin.access.fetch` does.
+
+/**
+ * Validates {@link AdminReportsFetchParams}: `limit` is 1 to 100.
+ */
+export const adminReportsFetchParamsSchema = z
+  .object({
+    state: z.enum(["open", "resolved"]).optional(),
+    target: reportTargetSchema.optional(),
+    ...pageParamsShape,
+  })
+  .strict();
+/**
+ * The params of an `admin.reports.fetch` op (`POST /admin/reports/fetch`): which page of the
+ * server's reports to list.
+ *
+ * - `state`: `"open"` for the reports no admin has resolved, or `"resolved"` for the others. Absent
+ *   lists both.
+ * - `target`: only the reports about this target, such as every report on one room for its case.
+ * - `cursor`: the `nextCursor` of the previous page. Leave it out for the first page.
+ * - `limit`: rows per page, 1 to 100. The server picks a default when it is absent.
+ *
+ * The list is flat so that every page stays bounded, however many reports one target draws. Group
+ * a page by `target` to show cases, and load one case whole with `target`.
+ *
+ * The reply is an {@link AdminReportsFetchResult}.
+ */
+export type AdminReportsFetchParams = z.infer<typeof adminReportsFetchParamsSchema>;
+
+/** The outcomes an admin can resolve reports with: every `ReportState` but `open`. */
+const reportOutcomeSchema = reportStateSchema.exclude(["open"]);
+
+/** Validates a {@link ReportResolution}, refusing unknown fields. */
+export const reportResolutionSchema = z
+  .object({
+    action: reportActionSchema,
+    by: didKeySchema,
+    at: isoTimestampSchema,
+    note: reasonSchema.optional(),
+  })
+  .strict();
+/**
+ * How an admin resolved a report: the `action` taken, the admin DID `by` and the time `at`, with
+ * the admin's private `note` if they left one. The player never reads it. The outcome is the
+ * report's `state`.
+ */
+export type ReportResolution = z.infer<typeof reportResolutionSchema>;
+
+/** Validates an {@link AdminReport}, refusing unknown fields and a `state` its `resolution` contradicts. */
+export const adminReportSchema = z
+  .object({
+    id: ulidSchema,
+    target: reportTargetSchema,
+    reason: reportReasonSchema,
+    note: reportNoteSchema.optional(),
+    state: reportStateSchema,
+    filedAt: isoTimestampSchema,
+    reporter: didKeySchema,
+    game: gameSlugSchema.optional(),
+    snapshot: reportSnapshotSchema,
+    resolution: reportResolutionSchema.optional(),
+  })
+  .strict()
+  .refine((report) => (report.state === "open") === (report.resolution === undefined), {
+    message: "an open report has no resolution, and a resolved one has one",
+    path: ["resolution"],
+  });
+/**
+ * One report as an admin reads it: what the player reads, and who filed it with what.
+ *
+ * - `id`, `target`, `reason`, `note` and `filedAt`: as in `MyReport`.
+ * - `state`: `open`, or how an admin resolved the report.
+ * - `reporter`: the account that filed the report.
+ * - `game`: the game the report's envelope named. Absent when the envelope named none.
+ * - `snapshot`: the target as the server held it at the latest filing (`ReportSnapshot`).
+ * - `resolution`: present exactly when `state` isn't `open`.
+ *
+ * Group reports by `target` to read several reports about one room as one case. Two targets are
+ * the same when their fields are equal, which `canonicalJson` of each shows.
+ */
+export type AdminReport = z.infer<typeof adminReportSchema>;
+
+/** Validates an {@link AdminReportsFetchResult}, refusing unknown fields. */
+export const adminReportsFetchResultSchema = z
+  .object({
+    ok: z.literal(true),
+    reports: z.array(adminReportSchema),
+    nextCursor: cursorSchema.optional(),
+  })
+  .strict();
+/**
+ * The reply to `admin.reports.fetch`: one page of reports, the latest filed first, and
+ * `nextCursor` when another page follows.
+ *
+ * A report with a target type, reason, state or action this build doesn't know fails the whole
+ * read, so the console never hides a report or shows it as something else.
+ */
+export type AdminReportsFetchResult = z.infer<typeof adminReportsFetchResultSchema>;
+/** {@link AdminReportsFetchResult} as a console reads it, with unknown fields dropped. */
+export const adminReportsFetchResultReadSchema = readVariant(adminReportsFetchResultSchema, {
+  degrade: false,
+});
+
+/**
+ * Validates {@link AdminReportsResolveParams}: `note` is 1 to 500 characters, and the `action`
+ * fits the `outcome` and the target.
+ */
+export const adminReportsResolveParamsSchema = z
+  .object({
+    target: reportTargetSchema,
+    outcome: reportOutcomeSchema,
+    action: reportActionSchema.optional(),
+    note: reasonSchema.optional(),
+  })
+  .strict()
+  .superRefine(({ target, outcome, action }, ctx) => {
+    if (outcome === "dismissed" && action !== undefined && action !== "none") {
+      ctx.addIssue({ code: "custom", path: ["action"], message: "a dismissal takes no action" });
+    } else if (outcome === "actioned" && action !== REPORT_ACTION_FOR[target.type]) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["action"],
+        message: `actioned on a ${target.type} takes the action ${REPORT_ACTION_FOR[target.type]}`,
+      });
+    }
+  });
+/**
+ * The params of an `admin.reports.resolve` op (`POST /admin/reports/resolve`): closes every open
+ * report on `target` with the `outcome`.
+ *
+ * - `action`: what the admin did about the target (`ReportAction`). A dismissal takes none, or
+ *   `none`. An `actioned` outcome takes the one action that fits the target, `REPORT_ACTION_FOR`.
+ *   The console runs the admin op first, such as `admin.room.remove`, and then resolves.
+ * - `note`: the admin's private note, never shown to players.
+ *
+ * To block a reporter who abuses reports, use `admin.blocklist.add` directly.
+ *
+ * The reply is an {@link AdminReportsResolveResult}.
+ */
+export type AdminReportsResolveParams = z.infer<typeof adminReportsResolveParamsSchema>;
+
+/** Validates an {@link AdminReportsResolveResult}, refusing unknown fields. */
+export const adminReportsResolveResultSchema = z
+  .object({ ok: z.literal(true), resolved: z.number().int().nonnegative() })
+  .strict();
+/** The reply to `admin.reports.resolve`: how many open reports were resolved, 0 when none were. */
+export type AdminReportsResolveResult = z.infer<typeof adminReportsResolveResultSchema>;
+/** {@link AdminReportsResolveResult} as a console reads it, with unknown fields dropped. */
+export const adminReportsResolveResultReadSchema = readVariant(adminReportsResolveResultSchema);

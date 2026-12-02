@@ -29,3 +29,23 @@ export function canonicalJson(value: unknown): string {
   }
   return out;
 }
+
+const utf8 = new TextEncoder();
+
+/**
+ * Return `true` when `value`'s canonical JSON ({@link canonicalJson}) is at most `maxBytes` bytes
+ * of UTF-8. A value canonical JSON can't express, such as `Infinity` or a `BigInt`, doesn't fit.
+ *
+ * The native `JSON.stringify` length is checked first. That length equals the canonical form's
+ * length in UTF-16 units, which is never more than its UTF-8 bytes, so an oversized value is
+ * refused without canonicalizing it.
+ */
+export function canonicalJsonFits(value: unknown, maxBytes: number): boolean {
+  try {
+    const json = JSON.stringify(value) as string | undefined;
+    if (json === undefined || json.length > maxBytes) return false;
+    return utf8.encode(canonicalJson(value)).length <= maxBytes;
+  } catch {
+    return false;
+  }
+}

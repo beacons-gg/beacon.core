@@ -190,6 +190,23 @@ export const globalIdSchema = z.string().regex(GLOBAL_ID_RE, "expected `unique@h
  */
 export type GlobalId = z.infer<typeof globalIdSchema>;
 
+/** Validates a paging cursor: an opaque string of at least one character. */
+export const cursorSchema = z.string().min(1);
+/**
+ * A paging cursor: the `nextCursor` a paged reply returns, passed back as `cursor` to ask for the
+ * next page. Only the server that issued a cursor reads it.
+ */
+export type Cursor = z.infer<typeof cursorSchema>;
+
+/**
+ * The paging fields of a paged read's params, to spread into its object: an optional `cursor` and
+ * an optional `limit` of 1 to 100 rows. The server picks a default when `limit` is absent.
+ */
+export const pageParamsShape = {
+  cursor: cursorSchema.optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+};
+
 /** A {@link GlobalId} split into its two parts by {@link parseGlobalId}. */
 export interface ParsedGlobalId {
   /** The permanent part before the `@`. */

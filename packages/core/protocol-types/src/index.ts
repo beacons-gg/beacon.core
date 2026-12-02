@@ -21,6 +21,7 @@ export * from "./geocode";
 export * from "./places";
 export * from "./admin";
 export * from "./access";
+export * from "./reports";
 export * from "./backup";
 export * from "./scoutConfig";
 export * from "./discovery";
