@@ -184,6 +184,12 @@ describe("resolving a target's reports", () => {
     });
   });
 
+  it("takes the newest filing the admin saw, as an ISO time", () => {
+    const at = "2026-12-02T10:00:00Z";
+    expect(ok({ target: room, outcome: "dismissed", filedBefore: at })).toBe(true);
+    expect(ok({ target: room, outcome: "dismissed", filedBefore: "yesterday" })).toBe(false);
+  });
+
   it("never resolves as open", () => {
     expect(ok({ target: room, outcome: "open" })).toBe(false);
   });

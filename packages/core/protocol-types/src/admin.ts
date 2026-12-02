@@ -781,6 +781,7 @@ export const adminReportsResolveParamsSchema = z
     outcome: reportOutcomeSchema,
     action: reportActionSchema.optional(),
     note: reasonSchema.optional(),
+    filedBefore: isoTimestampSchema.optional(),
   })
   .strict()
   .superRefine(({ target, outcome, action }, ctx) => {
@@ -802,6 +803,12 @@ export const adminReportsResolveParamsSchema = z
  *   `none`. An `actioned` outcome takes the one action that fits the target, `REPORT_ACTION_FOR`.
  *   The console runs the admin op first, such as `admin.room.remove`, and then resolves.
  * - `note`: the admin's private note, never shown to players.
+ * - `filedBefore`: closes only the open reports filed at or before this time. Pass the newest
+ *   `filedAt` the admin saw, so a report filed or refiled after the admin read the queue stays
+ *   open for the admin to read. Absent closes every open report on the target.
+ *
+ * Resolving a room also closes the open reports on items in that room, and blocking a player also
+ * closes the open reports on that player's scouts. The reply counts them all.
  *
  * To block a reporter who abuses reports, use `admin.blocklist.add` directly.
  *
