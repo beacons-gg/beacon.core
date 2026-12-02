@@ -4,16 +4,20 @@ import {
   MAX_PROFILE_BYTES,
   profileBytes,
   profileDocReadSchema,
+  profileRemovalSchema,
   type DeviceAuthorization,
   type DidKey,
   type IsoTimestamp,
   type ProfileDoc,
+  type ProfileRemoval,
+  type Proof,
 } from "@beaconsgg/protocol-types";
 import type { Account } from "./account";
 import { verifyDeviceAuthorization } from "./authorization";
 import { signUtf8, verifyUtf8 } from "./crypto";
 import { decodeDidKey } from "./did";
 import { PROFILE_OWNED_FIELDS } from "./profile-fields";
+import { signSelfSigned } from "./self-signed";
 
 // Profile document support (`doc/spec/identity.md` §6): the signed snapshot of an account's current
 // device key set (`devices`) and revocations (`revoked`). The account root authorizes per-device
@@ -69,8 +73,11 @@ export interface ProfileInput {
   supersedes?: ProfileDoc | null;
 }
 
-/** Whether `doc`'s root self-signature covers its body (not its devices: see {@link verifyProfile}). */
-function selfSigned(doc: ProfileDoc): boolean {
+/**
+ * Whether `doc`'s root self-signature covers its body: a profile (not its devices: see
+ * {@link verifyProfile}) or a profile removal.
+ */
+function selfSigned(doc: { id: DidKey; proof: Proof }): boolean {
   const { proof, ...body } = doc;
   if (proof.key !== doc.id) return false;
   try {
@@ -249,6 +256,13 @@ export type ProfileAcceptance =
   { ok: true; profile: ProfileDoc } | { ok: false; reason: "invalid" | "stale" };
 
 /**
+ * What a holder must keep of an account's profile to order the next one: the account and the
+ * highest version accepted. A whole profile is one, and so is what a server keeps after a removal,
+ * which also sets `removed`.
+ */
+export type HeldProfile = Pick<ProfileDoc, "id" | "version"> & { removed?: boolean };
+
+/**
  * Decide whether to replace a stored profile with `next`: accept `next` only when it verifies and
  * its `version` is higher than that of `current` for the same account.
  *
@@ -256,12 +270,13 @@ export type ProfileAcceptance =
  * a revocation is then refused as `stale` and never replaces a newer one. The version is compared
  * only when `next.id` equals `current.id`, so check that `next` is for the account you asked about.
  *
- * @param current - The profile you hold for this account, or `undefined` for none.
+ * @param current - The profile you hold for this account, or what you kept of the profile after a
+ * removal, or `undefined` for none.
  * @param now - The time to check device expiry against, in milliseconds since the epoch.
  * Defaults to now.
  */
 export function acceptProfile(
-  current: ProfileDoc | undefined,
+  current: HeldProfile | undefined,
   next: unknown,
   now: number = Date.now(),
 ): ProfileAcceptance {
@@ -276,8 +291,89 @@ export function acceptProfile(
  * Return `true` when the profile lists `deviceDid` in `revoked`.
  *
  * Revocation reaches only those who read the newest profile, so the check is only as fresh as the
- * profile you pass.
+ * profile you pass. A server that removed a profile passes the `revoked` list it kept.
  */
-export function isDeviceRevoked(profile: ProfileDoc, deviceDid: DidKey): boolean {
+export function isDeviceRevoked(profile: Pick<ProfileDoc, "revoked">, deviceDid: DidKey): boolean {
   return (profile.revoked ?? []).includes(deviceDid);
+}
+
+/**
+ * Build the account's request that the server at `host` drop its published profile, signed with
+ * the account root, ready for `client.removeProfile`.
+ *
+ * Removals and profiles share one version sequence. Pass a `version` higher than any profile the
+ * account published, and publish any later profile at a higher version still. Take `host` from the
+ * server's descriptor (`client.getDescriptor`), since a server refuses a removal made out to
+ * another host.
+ *
+ * Spec: `doc/spec/identity.md` §6.3.
+ */
+export function buildProfileRemoval(
+  account: Account,
+  input: { version: number; host: string },
+): ProfileRemoval {
+  return signSelfSigned(account, {
+    type: "profileRemoval" as const,
+    id: account.did,
+    version: input.version,
+    host: input.host,
+  });
+}
+
+/**
+ * Return `true` when `removal` is a well-formed profile removal signed by the account root it
+ * names. A removal with a field this build doesn't know is refused.
+ *
+ * The check does not read `host` or `version`: {@link acceptProfileRemoval} checks both. Never
+ * throws.
+ */
+export function verifyProfileRemoval(removal: unknown): removal is ProfileRemoval {
+  return conformsTo(profileRemovalSchema, removal) && selfSigned(removal);
+}
+
+/**
+ * The result of {@link acceptProfileRemoval}: the accepted removal, or why it was refused.
+ *
+ * - `invalid`: the removal does not verify, or names another host.
+ * - `stale`: the version does not pass the version held.
+ */
+export type ProfileRemovalAcceptance =
+  { ok: true; removal: ProfileRemoval } | { ok: false; reason: "invalid" | "stale" };
+
+/**
+ * Decide whether the server at `host` takes a profile removal: the removal must verify, name
+ * `host` and pass the version held for the account.
+ *
+ * A server keeps the account and the removal's version in place of the profile, also when it held
+ * nothing for the account, so no copy of an older profile can be published there later.
+ * {@link acceptProfile} refuses such a copy as `stale`, and this function refuses a replayed
+ * removal once the player publishes a newer profile. The same removal sent again is accepted, so a
+ * player whose first attempt lost its reply can retry.
+ *
+ * @param current - What the server holds for the account: the profile, what it kept of an earlier
+ * removal (with `removed` set), or `undefined` for nothing.
+ * @param host - The server's own `host`, as in its descriptor. Case is ignored, as in DNS.
+ */
+export function acceptProfileRemoval(
+  current: HeldProfile | undefined,
+  next: unknown,
+  host: string,
+): ProfileRemovalAcceptance {
+  // The host before the signature, so a removal made out to another server costs no curve check.
+  if (
+    !conformsTo(profileRemovalSchema, next) ||
+    next.host.toLowerCase() !== host.toLowerCase() ||
+    !selfSigned(next)
+  ) {
+    return { ok: false, reason: "invalid" };
+  }
+  if (current?.id === next.id && !removalAdvances(current, next.version)) {
+    return { ok: false, reason: "stale" };
+  }
+  return { ok: true, removal: next };
+}
+
+/** Whether a removal at `version` passes `held`: a higher version, or the same removal again. */
+function removalAdvances(held: HeldProfile, version: number): boolean {
+  return version > held.version || (held.removed === true && version === held.version);
 }

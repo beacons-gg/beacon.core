@@ -60,6 +60,7 @@ import {
   type PlacesQueryResult,
   type PlaceTaxonomy,
   type ProfileDoc,
+  type ProfileRemoval,
   type ReceivedDescriptor,
   type Room,
   type ScoutConfig,
@@ -86,6 +87,7 @@ import {
   trimUrl,
   type WireFetch,
   type WireRequest,
+  type WireResponse,
 } from "./transport";
 import { liveChannel, type LiveConnect } from "./live";
 
@@ -895,15 +897,15 @@ export function createClient(config: ClientConfig = {}) {
     return signFor(wallet, { op: "mailbox.subscribe", params: {} });
   }
 
-  async function publishProfile(
+  async function publishProfile(server: string, profile: ProfileDoc): Promise<ProfileWriteResult> {
+    return profileWrite(await request(`${trimUrl(server)}/profiles`, jsonPost(profile)));
+  }
+
+  async function removeProfile(
     server: string,
-    profile: ProfileDoc,
-  ): Promise<{ ok: boolean; error?: string }> {
-    const res = await request(`${trimUrl(server)}/profiles`, jsonPost(profile));
-    if (res.ok) return { ok: true };
-    // The refusal body, or a throw: a fault is never returned as a failed publish.
-    const refused = await jsonOrThrow<{ error: string }>(res);
-    return { ok: false, error: refused.error };
+    removal: ProfileRemoval,
+  ): Promise<ProfileWriteResult> {
+    return profileWrite(await request(`${trimUrl(server)}/profiles/remove`, jsonPost(removal)));
   }
 
   async function fetchProfile(server: string, did: string): Promise<ProfileDoc | null> {
@@ -1405,12 +1407,31 @@ export function createClient(config: ClientConfig = {}) {
      * Build and sign the profile with `buildProfile` from `@beaconsgg/identity`.
      *
      * @returns `{ ok: true }`, or `{ ok: false, error }` with the server's refusal code, such as
-     * `stale` (409) when the server holds the same or a newer version.
+     * `stale` (409) when the server holds the same or a newer version. A server that can remove
+     * profiles sends the held `version` with `stale`, also after a removal, when `fetchProfile`
+     * finds nothing to read the version from.
      * @throws {@link ApiError} with the code `writeLocked` from a locked server, and a fault
      * ({@link isFault}): {@link ServerError}, {@link RequestTimeoutError} or {@link NetworkError}.
      * A fault is never returned as a failed publish.
      */
     publishProfile,
+    /**
+     * Ask `server` to drop the player's published profile with `POST /profiles/remove`.
+     *
+     * Build the removal with `buildProfileRemoval` from `@beaconsgg/identity`, made out to the
+     * server's `host` and at a version above every profile the player published. The server keeps
+     * only the account, the version and the revoked devices, and `fetchProfile` then answers `null`.
+     * Publish a profile at a higher version to bring it back. Sending the same removal again
+     * answers `{ ok: true }`, so retry it after a fault.
+     *
+     * @returns `{ ok: true }`, or `{ ok: false, error }` with the server's refusal code: `stale`
+     * (409) with the held `version` when the server holds the same or a newer version, `invalid`
+     * (400) for a bad signature or a removal made out to another host, and `unknownRoute` (404)
+     * from a server that predates profile removal.
+     * @throws {@link ApiError} with the code `writeLocked` from a locked server, and a fault
+     * ({@link isFault}), as from {@link publishProfile}.
+     */
+    removeProfile,
     /**
      * Fetch an account's profile from one server with `GET /profiles/:id`, without verifying it.
      *
@@ -1568,6 +1589,29 @@ const PROPOSALS_PAGE = 50;
 
 /** Asks for JSON back: sent by the `...OrThrow` calls, for a strict caller reading the reply. */
 const JSON_ACCEPT = { accept: "application/json" };
+
+/**
+ * The result of `client.publishProfile` and `client.removeProfile`: `ok`, or the server's refusal
+ * code in `error`. With `stale` a server that can remove profiles also sends the `version` it holds,
+ * so the next profile or removal can pass that version.
+ */
+export interface ProfileWriteResult {
+  ok: boolean;
+  error?: string;
+  version?: number;
+}
+
+/** A profile route's reply as a {@link ProfileWriteResult}. A fault throws, never a failed write. */
+async function profileWrite(res: WireResponse): Promise<ProfileWriteResult> {
+  // A 2xx with no JSON body, such as a captive portal's page, throws here as a fault.
+  const refused = await jsonOrThrow<{ error: string; version?: unknown }>(res);
+  if (res.ok) return { ok: true };
+  return {
+    ok: false,
+    error: refused.error,
+    ...(typeof refused.version === "number" ? { version: refused.version } : {}),
+  };
+}
 
 /** A JSON POST of `body`, with any extra headers. */
 function jsonPost(body: unknown, headers: Record<string, string> = {}): WireRequest {

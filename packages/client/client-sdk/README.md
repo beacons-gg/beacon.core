@@ -37,7 +37,7 @@ destructure them and export them again under its own names. The client covers th
   `cancelScout`, `putMedia` and `proposePlace` (`sendOpWithRetry` retries with the same nonce);
 - the platform reads: `getDescriptor`, `discoverCells`, `resolveRoom`, geocoding and places;
 - the mailbox operations and the handshake envelope;
-- publishing and fetching a profile;
+- publishing, fetching and removing a profile;
 - `requestAccess` and `fetchAccess`, to ask to join a server at the `request` level and to read
   where the player stands;
 - `report` and `fetchMyReports`, to report something to a server's operator and to read the state

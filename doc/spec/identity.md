@@ -138,6 +138,7 @@ account root. Both are keys.
 | Op envelope (a placement or a mailbox send)      | an authorized device key  | attribution, roles and replay protection         |
 | Provenance (`mintedBy` over birth fields)        | the minter's key          | trust and block lists (§9)                       |
 | Profile document (§6)                            | the account root          | proves the published profile is the player's     |
+| Profile removal (§6.3)                           | the account root          | proves the player asked a server to drop it      |
 | Server descriptor                                | the server's account root | proves a server's advertisement (discovery §3.2) |
 
 An op is attributed to the account (`actor` is the account DID) and signed by a device key. The op
@@ -303,12 +304,15 @@ number. The cap holds hundreds of devices or about a thousand revocations. `buil
 `ProfileTooLargeError` rather than return a document over the cap. Fields a build only carries
 forward give way first: a revocation must go out even when an older copy is already at the cap.
 
-The Beacon server publishes and serves profiles on two routes:
+The Beacon server publishes, serves and removes profiles on three routes:
 
-| Route               | Does                                                                                                                                                 |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /profiles`    | verifies and records the document; errors are `400` `invalid` (bad shape or signature), `409` `stale`, `403` `denied` (blocked) and `413` `tooLarge` |
-| `GET /profiles/:id` | returns this server's copy of the profile for a `did:key`, or `404` `unknownProfile`                                                                 |
+| Route                   | Does                                                                                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /profiles`        | verifies and records the document; errors are `400` `invalid` (bad shape or signature), `409` `stale`, `403` `denied` (blocked) and `413` `tooLarge` |
+| `GET /profiles/:id`     | returns this server's copy of the profile for a `did:key`, or `404` `unknownProfile`                                                                 |
+| `POST /profiles/remove` | drops this server's copy on the player's signed removal (§6.3)                                                                                       |
+
+A `409` `stale` from either `POST` route carries the `version` the server holds.
 
 A client verifies every profile it fetches before it shows a name or an avatar. A server can't
 forge a signed profile, though a server can serve a stale one.
@@ -324,7 +328,8 @@ Where a profile lives is the player's choice:
 
 Gameplay never depends on profile visibility. A private player still owns items, contributes to
 rooms and deploys scouts with no published name. A server enforces revocation only for accounts
-that published a profile to it.
+that published a profile to it. A player who removes the profile from a server (§6.3) is private on
+that server again, and the server keeps enforcing the revocations it held.
 
 ### 6.2 Hosting is best effort and identity is not
 
@@ -332,6 +337,60 @@ A profile copy on a server is at risk like any other server-held state. When a s
 copy goes too. The player holds the account root and can publish again elsewhere. Profile
 availability is at risk, and the identity isn't. The server keeps its revocation registry in its
 database, so enforcement survives a restart.
+
+### 6.3 Removing a profile
+
+A player asks one server to drop the published profile with a removal, a document the account root
+signs:
+
+```jsonc
+{
+  "type": "profileRemoval",
+  "id": "did:key:ROOT", // the account
+  "version": 8, // passes the version the server holds
+  "host": "beacon.example", // the server the removal is for, from its descriptor
+  "proof": { "type": "Ed25519", "key": "did:key:ROOT", "sig": "…" },
+}
+```
+
+`buildProfileRemoval` writes a removal, and `acceptProfileRemoval` is the server's check. These rules
+hold:
+
+- **A removal names one server.** A server refuses a removal whose `host` isn't its own, so a
+  removal sent to one server can't be replayed to another. The comparison ignores case.
+- **A removal has no fields beyond these five.** Nobody stores or serves a removal, so a server
+  refuses a field it doesn't know. A server also refuses a removal over 4 KiB of canonical JSON
+  (`MAX_PROFILE_REMOVAL_BYTES`) as `413` `tooLarge`.
+- **Removals and profiles share one version sequence.** A removal must pass the version the server
+  holds, and a later profile must pass the removal's version. Neither a copy of the old profile nor
+  a replayed removal can then undo the newer document. The same removal sent again is accepted, so a
+  player can retry one whose reply was lost.
+- **The server keeps a record in place of the profile.** The record holds the account, the
+  removal's version and the profile's `revoked` list. Every other field is gone. The server keeps a
+  record also when it held no profile for the account, so nobody can publish an older copy there
+  later.
+- **The kept revocations outlast the removal.** The server refuses those devices also after the
+  player publishes again. A client that republishes after a removal can't read the old `revoked`
+  list back, and the record keeps that profile from restoring a revoked device.
+- **A removed profile is absent.** `GET /profiles/:id` answers `404` `unknownProfile`, the same
+  answer as for an account that never published there.
+- **A profile at a higher version brings the profile back** on that server.
+- **The removal covers the profile only.** The player's mail, media, contributions and the
+  snapshots that reports took when they were filed stay on the server.
+- **A removal is a separate document, never a profile field.** `buildProfile` carries fields it
+  doesn't own into the next version, so an older build would republish a field that meant removal.
+
+`POST /profiles/remove` answers `201` with the account and the version, or a refusal:
+
+| Status | Code          | When                                                     |
+| ------ | ------------- | -------------------------------------------------------- |
+| `400`  | `invalid`     | Bad shape, bad signature or another host.                |
+| `409`  | `stale`       | The version doesn't pass the held one, which it carries. |
+| `413`  | `tooLarge`    | The removal is over 4 KiB of canonical JSON.             |
+| `503`  | `writeLocked` | The server is locked read-only.                          |
+
+The route takes the same write rate limit as `POST /profiles`. A blocked account may still remove
+its profile, and the block stays. A server that predates the route answers `404` `unknownRoute`.
 
 ## 7. Authentication
 
@@ -445,6 +504,7 @@ A server's identity duties are few:
 | A server does                                        | A server doesn't                   |
 | ---------------------------------------------------- | ---------------------------------- |
 | host copies of published profiles                    | own or issue identities            |
+| drop a copy on the player's signed removal           | delete what revocation depends on  |
 | enforce revocation from the profiles published to it | hold players' private keys         |
 | record the account (`actor`) on each op it applies   | gate gameplay on sign-up or log-in |
 | sign its own descriptor with its own key             | verify gameplay claims (§3)        |

@@ -189,6 +189,22 @@ older snapshot.
 `isDeviceRevoked` looks a device up in the `revoked` list of the accepted profile. This lookup is
 the networked part of revocation and works on a best effort basis.
 
+### Removing a profile from a server
+
+`buildProfileRemoval(account, { version, host })` signs the player's request that the server at
+`host` drop the published profile. Send the removal with `client.removeProfile`. Take `host` from
+the server's descriptor, since a server refuses a removal made out to another host. Removals and
+profiles share one version sequence, so pass a version above every profile the account published.
+
+`acceptProfileRemoval(current, removal, host)` is the server's check. The result is
+`{ ok: true; removal }` or `{ ok: false; reason }`, where `reason` is `invalid` for a bad signature
+or another host and `stale` for a version that doesn't pass the one held. The same removal sent
+again is accepted, so a client can retry one whose reply was lost.
+
+A server that takes a removal keeps the account, the version and the `revoked` list in place of the
+profile. The record sets `removed`. `acceptProfile` and `isDeviceRevoked` take that record as `current`, so
+a revoked device stays revoked and a replayed copy of the old profile is `stale`.
+
 ## Scripts
 
 ```bash

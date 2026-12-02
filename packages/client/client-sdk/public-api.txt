@@ -21,6 +21,7 @@
 . type NewsRead
 . type PassphraseVault
 . type PlaceResult
+. type ProfileWriteResult
 . type ProposeResult
 . type ReportReply
 . type RetryOptions

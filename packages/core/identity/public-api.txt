@@ -4,6 +4,7 @@
 . type Account
 . type Device
 . type DeviceAuthorizationOptions
+. type HeldProfile
 . type ItemBirth
 . type KeyPair
 . type Minter
@@ -13,18 +14,21 @@
 . type OpVerification
 . type ProfileAcceptance
 . type ProfileInput
+. type ProfileRemovalAcceptance
 . type RoomBirth
 . type ScoutBirth
 . type ServerDescriptorBody
 . type Wallet
 . value ProfileTooLargeError
 . value acceptProfile
+. value acceptProfileRemoval
 . value accountFromMnemonic
 . value accountMinter
 . value authorizationFromProfileEntry
 . value authorizeDevice
 . value bestVerifiedProfile
 . value buildProfile
+. value buildProfileRemoval
 . value createAccount
 . value createDevice
 . value createRecoveryPhrase
@@ -50,6 +54,7 @@
 . value verifyNews
 . value verifyOp
 . value verifyProfile
+. value verifyProfileRemoval
 . value verifyRoomProvenance
 . value verifyScoutProvenance
 . value verifyUtf8

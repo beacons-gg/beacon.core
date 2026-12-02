@@ -6,6 +6,7 @@
  */
 import {
   buildProfile,
+  buildProfileRemoval,
   createAccount,
   createWallet,
   signNews,
@@ -985,32 +986,75 @@ describe("profiles", () => {
       ok: false,
       error: "stale",
     });
+    const held = fetchReturning({ ok: false, error: "stale", version: 8 }, 409);
+    await expect(createClient({ fetch: held }).publishProfile(SRV, doc)).resolves.toEqual({
+      ok: false,
+      error: "stale",
+      version: 8,
+    });
   });
 
-  it("publishProfile throws a fault and a lock, and never returns either", async () => {
-    const publish = (answer: WireResponse) =>
-      createClient({ fetch: vi.fn<WireFetch>().mockResolvedValue(answer) })
-        .publishProfile(SRV, doc)
-        .catch((e: unknown) => e);
-    const noBody = { ok: false, status: 500, json: () => Promise.reject(new Error("x")) };
-    const fault = await publish(noBody);
-    expect(fault).toBeInstanceOf(ServerError);
-    expect(isFault(fault)).toBe(true);
-    // A proxy's 404 page and a 4xx with no Beacon body are faults too, not a failed publish.
-    for (const reply of [platformReply("404 page not found", 404), platformReply("{}", 403)]) {
-      expect(isFault(await publish(reply))).toBe(true);
-    }
-    const locked = await publish(
-      platformReply(JSON.stringify(LOCKED), 503, { "retry-after": "60" }),
-    );
-    expect(isRefusal(locked)).toBe(true);
-    expect(locked).toMatchObject({ status: 503, code: "writeLocked", retryAfterSec: 60 });
-    const down = vi.fn<WireFetch>().mockRejectedValue(new TypeError("Network request failed"));
-    const lost = await createClient({ fetch: down })
-      .publishProfile(SRV, doc)
-      .catch((e: unknown) => e);
-    expect(lost).toBeInstanceOf(NetworkError);
+  describe("removeProfile", () => {
+    const removal = buildProfileRemoval(account, { version: 2, host: "srv.example" });
+    const remove = (fetch: WireFetch) => createClient({ fetch }).removeProfile(SRV, removal);
+
+    it("posts the removal, and returns the server's refusal with the held version", async () => {
+      const ok = fetchReturning({ ok: true, id: account.did, version: 2 });
+      await expect(remove(ok)).resolves.toEqual({ ok: true });
+      expect(sent(ok).url).toBe(`${SRV}/profiles/remove`);
+      expect(JSON.parse(sent(ok).init.body as string)).toEqual(removal);
+      const stale = fetchReturning({ ok: false, error: "stale", version: 5 }, 409);
+      await expect(remove(stale)).resolves.toEqual({ ok: false, error: "stale", version: 5 });
+      const invalid = fetchReturning({ ok: false, error: "invalid" }, 400);
+      await expect(remove(invalid)).resolves.toEqual({ ok: false, error: "invalid" });
+    });
+
+    it("returns unknownRoute from a server that predates the route", async () => {
+      const old = fetchPlatformReply({ ok: false, error: "unknownRoute" }, 404);
+      await expect(remove(old)).resolves.toEqual({ ok: false, error: "unknownRoute" });
+    });
   });
+
+  // Both writes decode through one helper, so each gets the whole matrix.
+  const writes = {
+    publishProfile: (fetch: WireFetch) => createClient({ fetch }).publishProfile(SRV, doc),
+    removeProfile: (fetch: WireFetch) =>
+      createClient({ fetch }).removeProfile(
+        SRV,
+        buildProfileRemoval(account, { version: 2, host: "srv.example" }),
+      ),
+  };
+
+  it.each(Object.entries(writes))(
+    "%s throws a fault and a lock, and never returns either",
+    async (_name, write) => {
+      const run = (answer: WireResponse) =>
+        write(vi.fn<WireFetch>().mockResolvedValue(answer)).catch((e: unknown) => e);
+      const noBody = { ok: false, status: 500, json: () => Promise.reject(new Error("x")) };
+      const fault = await run(noBody);
+      expect(fault).toBeInstanceOf(ServerError);
+      expect(isFault(fault)).toBe(true);
+      // A proxy's 404 page, a 4xx with no Beacon body and a 2xx with no JSON body, such as a captive
+      // portal's page, are faults too, not a failed or a confirmed write.
+      const portal = {
+        ok: true,
+        status: 200,
+        json: () => Promise.reject(new SyntaxError("<html>")),
+      };
+      for (const reply of [
+        platformReply("404 page not found", 404),
+        platformReply("{}", 403),
+        portal,
+      ]) {
+        expect(isFault(await run(reply))).toBe(true);
+      }
+      const locked = await run(platformReply(JSON.stringify(LOCKED), 503, { "retry-after": "60" }));
+      expect(isRefusal(locked)).toBe(true);
+      expect(locked).toMatchObject({ status: 503, code: "writeLocked", retryAfterSec: 60 });
+      const down = vi.fn<WireFetch>().mockRejectedValue(new TypeError("Network request failed"));
+      expect(await write(down).catch((e: unknown) => e)).toBeInstanceOf(NetworkError);
+    },
+  );
 
   it("fetchProfile is best-effort: a doc, or null for absent, malformed or unreachable", async () => {
     await expect(
