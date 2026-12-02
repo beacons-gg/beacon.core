@@ -153,9 +153,9 @@ export const reportsFileParamsSchema = z
  * own.
  *
  * A reporter has at most one open report per target. Filing again while that report is open keeps
- * the report's `id` and replaces its reason and note. The new filing also moves `filedAt` and takes
- * a new snapshot, so the queue shows the report as recent. Filing on a target whose earlier report
- * is resolved creates a new report.
+ * the report's `id` and its first snapshot, and replaces its reason and note. The new filing also
+ * moves `filedAt`, so the queue shows the report as recent. The target need not still exist then.
+ * Filing on a target whose earlier report is resolved creates a new report.
  *
  * The reply is a {@link ReportsFileResult}.
  */
