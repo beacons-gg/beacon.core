@@ -498,13 +498,14 @@ for the server. `client.subscribeNews` hears a notice when a post is published o
 its operator. Offer a report button only on such a server. `client.report` files a signed report
 under your game with a target, a reason and an optional note. The target (`ReportTarget`) names a
 player, room, item, media file or scout. Name a room by its `unique@host` id. The server refuses a
-room on another host and matches targets on the `unique` part. The reason is one of `REPORT_REASONS`, and the note holds up to 500 characters. The server
-keeps a snapshot of the target as it is when the report is filed, so the evidence stays after the
-target changes or goes. A player has one open report per target. Filing again while that report is
-open keeps its `id` and replaces the reason and note. Any account the server hasn't blocked may
-report at every access level. `client.fetchMyReports` lists the player's reports one page at a
-time, the latest filed first. Each report shows its `state` (`open`, `actioned` or `dismissed`) and
-never the operator's note.
+room on another host and matches targets on the `unique` part. The reason is one of
+`REPORT_REASONS`, and the note holds up to 500 characters. The server keeps a snapshot of the target
+as it is when the report is filed, so the evidence stays after the target changes or goes. A player
+has one open report per target. Filing again while that report is open keeps its `id` and first
+snapshot, and replaces the reason and note. Any account the server hasn't blocked may report at
+every access level. `client.fetchMyReports` lists the player's reports one page at a time, the
+latest filed first. Each report shows its `state` (`open`, `actioned` or `dismissed`) and never the
+operator's note.
 
 ### 5.6 Games
 
