@@ -1,5 +1,4 @@
 import {
-  canonicalJson,
   conformsTo,
   MAX_PROFILE_BYTES,
   profileBytes,
@@ -13,11 +12,10 @@ import {
   type Proof,
 } from "@beaconsgg/protocol-types";
 import type { Account } from "./account";
+import { withAppDataEntry, type ProfileAppDataInput } from "./app-data-servers";
 import { verifyDeviceAuthorization } from "./authorization";
-import { signUtf8, verifyUtf8 } from "./crypto";
-import { decodeDidKey } from "./did";
 import { PROFILE_OWNED_FIELDS } from "./profile-fields";
-import { signSelfSigned } from "./self-signed";
+import { signedByKey, signSelfSigned } from "./self-signed";
 
 // Profile document support (`doc/spec/identity.md` §6): the signed snapshot of an account's current
 // device key set (`devices`) and revocations (`revoked`). The account root authorizes per-device
@@ -60,6 +58,12 @@ export interface ProfileInput {
    * for the host other players send mail to (`doc/spec/mailbox-client.md` §6).
    */
   services?: { type: string; endpoint: string }[];
+  /**
+   * The app data servers the player picked for your game, to set or remove your game's entry. The
+   * entry is sealed, so nobody without the account root learns the game or the servers. Leave the
+   * field out to keep every entry of `supersedes` as it is.
+   */
+  appData?: ProfileAppDataInput;
   /** When the profile was last changed, as an ISO 8601 timestamp. Defaults to now. */
   updated?: IsoTimestamp;
   /**
@@ -78,21 +82,23 @@ export interface ProfileInput {
  * {@link verifyProfile}) or a profile removal.
  */
 function selfSigned(doc: { id: DidKey; proof: Proof }): boolean {
-  const { proof, ...body } = doc;
-  if (proof.key !== doc.id) return false;
-  try {
-    return verifyUtf8(canonicalJson(body), proof.sig, decodeDidKey(doc.id));
-  } catch {
-    return false;
-  }
+  return signedByKey(doc, doc.id);
 }
 
-/** The fields of `supersedes` a rebuild for `account` carries forward: see {@link buildProfile}. */
+/**
+ * What a rebuild for `account` takes from `supersedes`: the top-level fields no build here owns, and
+ * the app data entries. See {@link buildProfile}.
+ */
 function carriedFields(account: Account, supersedes: ProfileDoc | null | undefined) {
-  if (!supersedes || supersedes.id !== account.did || !selfSigned(supersedes)) return {};
-  return Object.fromEntries(
-    Object.entries(supersedes).filter(([key]) => !PROFILE_OWNED_FIELDS.has(key)),
-  );
+  if (!supersedes || supersedes.id !== account.did || !selfSigned(supersedes)) {
+    return { fields: {}, appData: {} };
+  }
+  return {
+    fields: Object.fromEntries(
+      Object.entries(supersedes).filter(([key]) => !PROFILE_OWNED_FIELDS.has(key)),
+    ),
+    appData: supersedes.appData ?? {},
+  };
 }
 
 /**
@@ -110,35 +116,51 @@ export class ProfileTooLargeError extends Error {
  * Build the account's profile and sign it with the account root, ready for `client.publishProfile`.
  *
  * The function owns these top-level fields: `id`, `version`, `handles`, `displayName`, `avatar`,
- * `devices`, `revoked`, `services`, `updated`, `proof` and `keyAgreement`. The function writes
- * each of them, from the account, from `input` or by signing, except `keyAgreement`, which it
- * drops, so a key never outlives a revocation on a build that does not manage keys. Every other top-level field of `input.supersedes` belongs to a
- * newer build and is copied forward, since a profile is signed whole and a rebuild without the
- * field would publish a higher version without it. The copied fields are dropped when keeping them
- * would push the profile over `MAX_PROFILE_BYTES`, so they never block what you publish, such as a
- * revocation. Only top-level fields are copied: what sits inside a device or service entry is
- * rebuilt from `input`.
+ * `devices`, `revoked`, `services`, `appData`, `updated`, `proof` and `keyAgreement`. The function
+ * writes each of them, from the account, from `input` or by signing, except `keyAgreement`, which it
+ * drops, so a key never outlives a revocation on a build that does not manage keys. Every other
+ * top-level field of `input.supersedes` belongs to a newer build and is copied forward, since a
+ * profile is signed whole and a rebuild without the field would publish a higher version without it.
+ * Only top-level fields are copied: what sits inside a device or service entry is rebuilt from
+ * `input`.
+ *
+ * The `appData` entries of `input.supersedes` are copied forward too, one for each game the player
+ * plays, and `input.appData` changes your own game's entry.
+ *
+ * When the copied parts would push the profile over `MAX_PROFILE_BYTES`, the newer build's fields are
+ * dropped first and the `appData` entries of other games after them. They never block what you
+ * publish, such as a revocation.
  *
  * @throws {@link ProfileTooLargeError} when the profile is still over `MAX_PROFILE_BYTES`, so you
  * learn it here and not from every server refusing it.
  */
 export function buildProfile(account: Account, input: ProfileInput): ProfileDoc {
   const carried = carriedFields(account, input.supersedes);
-  const withCarry = signedProfile(account, input, carried);
-  const doc =
-    profileBytes(withCarry) > MAX_PROFILE_BYTES && Object.keys(carried).length > 0
-      ? signedProfile(account, input, {})
-      : withCarry;
-  const bytes = profileBytes(doc);
-  if (bytes > MAX_PROFILE_BYTES) throw new ProfileTooLargeError(bytes);
-  return doc;
+  const own = input.appData;
+  const entries = (held: Record<string, string>) =>
+    own === undefined ? held : withAppDataEntry(account, held, own);
+  const all = entries(carried.appData);
+  // Built in order until one fits. The last holds only what the caller asked for.
+  const attempts = [
+    () => signedProfile(account, input, carried.fields, all),
+    () => signedProfile(account, input, {}, all),
+    () => signedProfile(account, input, {}, entries({})),
+  ];
+  let bytes = 0;
+  for (const attempt of attempts) {
+    const doc = attempt();
+    bytes = profileBytes(doc);
+    if (bytes <= MAX_PROFILE_BYTES) return doc;
+  }
+  throw new ProfileTooLargeError(bytes);
 }
 
 /** {@link buildProfile}'s doc with `carried` under the fields it owns, signed. */
 function signedProfile(
   account: Account,
   input: ProfileInput,
-  carried: ReturnType<typeof carriedFields>,
+  carried: Record<string, unknown>,
+  appData: Record<string, string>,
 ): ProfileDoc {
   const updated = input.updated ?? new Date().toISOString();
   const body = {
@@ -158,10 +180,10 @@ function signedProfile(
     })),
     ...(input.revoked && input.revoked.length > 0 ? { revoked: input.revoked } : {}),
     ...(input.services && input.services.length > 0 ? { services: input.services } : {}),
+    ...(Object.keys(appData).length > 0 ? { appData } : {}),
     updated,
   };
-  const sig = signUtf8(canonicalJson(body), account.root.privateKey);
-  return { ...body, proof: { type: "Ed25519", key: account.did, sig } };
+  return signSelfSigned(account, body);
 }
 
 /**
@@ -228,11 +250,15 @@ export function authorizationFromProfileEntry(
  * never verified. Every client uses this one rule, since a rule about trust must not have two
  * spellings.
  *
+ * @param now - The time to check device expiry against, in milliseconds since the epoch. Defaults
+ * to now. Pass 0 to read what the account signed last, such as its `revoked` list, also when the
+ * authorization of a device it lists has expired since.
  * @returns The profile, or `null` when no copy verifies.
  */
 export function bestVerifiedProfile(
   did: DidKey | string,
   docs: readonly unknown[],
+  now: number = Date.now(),
 ): ProfileDoc | null {
   let best: ProfileDoc | null = null;
   for (const doc of docs) {
@@ -240,7 +266,7 @@ export function bestVerifiedProfile(
       conformsTo(profileDocReadSchema, doc) &&
       doc.id === did &&
       (best === null || doc.version > best.version) &&
-      verifyProfile(doc)
+      verifyProfile(doc, now)
     ) {
       best = doc;
     }

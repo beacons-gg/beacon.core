@@ -6,17 +6,19 @@
  * server with the **most specific** coverage of the point (ties break by list order = priority).
  * When **no** server covers the point the placement is blocked (the caller alerts the user): there
  * is no fallback server. This module owns only the *shape + transitions* of that list (add, remove,
- * reorder, set-mailbox, set-media, set-scout-relay, reset-scout-relay, rehydrate); the descriptor
- * fetch/verify is the client's `addServer`.
+ * reorder, set-mailbox, set-media, set-app-data, set-scout-relay, reset-scout-relay, rehydrate); the
+ * descriptor fetch/verify is the client's `addServer`.
  *
- * Three per-server preferences ride the list rather than living in stores of their own, because
+ * Four per-server preferences ride the list rather than living in stores of their own, because
  * each is an answer *about* the list and has to move when the list does: the designated mailbox
- * host, the designated media host, and {@link ServerRegistryState.scoutRelay} (which servers a
- * deployed scout is reported to). Removing a server settles all three in one place, and all three
- * persist, reset, and clear with the servers they name.
+ * host, the designated media host, {@link ServerRegistryState.appDataOrigins} (which servers keep
+ * this game's saves) and {@link ServerRegistryState.scoutRelay} (which servers a deployed scout is
+ * reported to). Removing a server settles all four in one place, and all four persist, reset, and
+ * clear with the servers they name.
  *
  * Kept pure (no React, no storage, no network) so the transitions are unit-testable.
  */
+import { MAX_APP_DATA_SERVERS } from "@beaconsgg/protocol-types";
 import type { ServerEntry } from "./servers";
 
 /**
@@ -50,6 +52,18 @@ export interface ServerRegistryState {
    * the field is absent, uploads are off. Removing the server clears the field.
    */
   mediaOrigin?: string;
+  /**
+   * The servers the player picked to keep this game's app data, at most 4, in the player's order
+   * (`doc/spec/app-data.md` §5). `selectAppDataServers` returns their entries.
+   *
+   * - Absent: nobody has chosen yet. Offer a list on first run, such as the first two servers from
+   *   `serversWithCapability(state, "appdata")`.
+   * - `[]`: the player turned app data off. Don't offer a list again by yourself.
+   *
+   * Removing a server takes it out of the list and keeps the key, so a list of one server becomes
+   * `[]`. The server keeps its copy until the copy expires.
+   */
+  appDataOrigins?: string[];
   /**
    * The servers the player's scouts are reported to. Other players find a scout only through a
    * server that received its report.
@@ -97,6 +111,8 @@ export interface ServerRegistryState {
  * - `move`: move the server one place up (higher priority) or down.
  * - `moveToTop`: move the server to the top of the list.
  * - `setMailbox`, `setMedia`: choose the mailbox or media host, or clear the choice with `null`.
+ * - `setAppData`: keep this game's app data on exactly `origins`, the first 4 of them. `[]` turns app
+ *   data off, and `null` forgets the choice.
  * - `setScoutRelay`: report scouts to exactly `origins`, or to no server with `null`.
  * - `resetScoutRelay`: report scouts to every server again, including servers added later.
  * - `identityChanged`: mark a saved server as signing with a different key, so nothing goes to it.
@@ -110,6 +126,7 @@ export type ServerRegistryAction =
   | { type: "moveToTop"; origin: string }
   | { type: "setMailbox"; origin: string | null }
   | { type: "setMedia"; origin: string | null }
+  | { type: "setAppData"; origins: readonly string[] | null }
   | { type: "setScoutRelay"; origins: readonly string[] | null }
   | { type: "resetScoutRelay" }
   | { type: "identityChanged"; origin: string };
@@ -123,7 +140,8 @@ export const emptyRegistry: ServerRegistryState = { servers: [] };
  *
  * Never build one from `approvedServers(state)`: that list leaves out a server refused for a
  * changed key, so an id on that server would fall back to its host and reach it anyway. The state
- * has no mailbox host, media host or scout relay choice. Build it once rather than on each render.
+ * has no mailbox host, media host, app data or scout relay choice. Build it once rather than on each
+ * render.
  */
 export function registryOf(entries: readonly ServerEntry[]): ServerRegistryState {
   return { servers: [...entries] };
@@ -152,6 +170,7 @@ function addEntry(state: ServerRegistryState, entry: ServerEntry): ServerRegistr
       servers: state.servers.map((s, at) => (at === j ? entry : s)),
       ...(state.mailboxOrigin !== undefined ? { mailboxOrigin: renamed(state.mailboxOrigin) } : {}),
       ...(state.mediaOrigin !== undefined ? { mediaOrigin: renamed(state.mediaOrigin) } : {}),
+      ...(state.appDataOrigins ? { appDataOrigins: state.appDataOrigins.map(renamed) } : {}),
       ...(state.scoutRelay ? { scoutRelay: state.scoutRelay.map(renamed) } : {}),
     };
   }
@@ -183,10 +202,10 @@ function moveEntryToTop(state: ServerRegistryState, origin: string): ServerRegis
   return { ...state, servers };
 }
 
-/** Drop a designated host key, returning state with the key genuinely absent (matches `emptyRegistry`). */
+/** Drop a designation, returning state with the key genuinely absent (matches `emptyRegistry`). */
 function clearDesignation(
   state: ServerRegistryState,
-  key: "mailboxOrigin" | "mediaOrigin",
+  key: "mailboxOrigin" | "mediaOrigin" | "appDataOrigins",
 ): ServerRegistryState {
   const { [key]: _omit, ...rest } = state;
   return rest;
@@ -257,6 +276,9 @@ function reduce(state: ServerRegistryState, action: ServerRegistryAction): Serve
       // choice degrade toward nowhere, the safe direction for a control whose job is withholding.
       if (base.scoutRelay)
         base = { ...base, scoutRelay: base.scoutRelay.filter((o) => o !== action.origin) };
+      // Pruned and never cleared for the same reason: `[]` is off, and an absent key asks again.
+      if (base.appDataOrigins)
+        base = { ...base, appDataOrigins: base.appDataOrigins.filter((o) => o !== action.origin) };
       base = clearIdentityChanged(base, action.origin);
       return { ...base, servers };
     }
@@ -272,6 +294,13 @@ function reduce(state: ServerRegistryState, action: ServerRegistryAction): Serve
       return action.origin === null
         ? clearDesignation(state, "mediaOrigin")
         : { ...state, mediaOrigin: action.origin };
+    case "setAppData":
+      return action.origins === null
+        ? clearDesignation(state, "appDataOrigins")
+        : {
+            ...state,
+            appDataOrigins: [...new Set(action.origins)].slice(0, MAX_APP_DATA_SERVERS),
+          };
     case "setScoutRelay":
       // `null` is off, as for the hosts above: the empty list, which reports nowhere. An array is
       // stored verbatim, `[]` included: an empty list is a real answer, not a missing one.

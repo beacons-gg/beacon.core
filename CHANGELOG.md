@@ -2,6 +2,29 @@
 
 The release notes on each GitHub Release list the pull requests in it. This file adds what a consumer has to do: the migration for a major, each deprecation with its replacement, and any other release that asks a consumer to act (`doc/core-compatibility.md` §9).
 
+## 1.9.0
+
+Release 1.9.0 adds private saves (`doc/spec/app-data.md`). Nothing is deprecated.
+
+- A game: `client.syncAppData` keeps a player's save on up to 4 servers that advertise `appdata`. The
+  save is encrypted on the device. Write a `merge`, store the returned `base` with your data, and let
+  the player pick servers with the registry's new `setAppData` action. Publish the choice with
+  `buildProfile({ appData })`. `@beaconsgg/identity` has three new dependencies in pure JavaScript:
+  `@noble/ciphers`, `@noble/curves` and `fflate`.
+- A game that rebuilds its profile: keep passing the published copy as `supersedes`. The new `appData`
+  field is carried from there.
+- A client double typed as `BeaconClient`: add the new methods. Every method that signs now takes a
+  `LinkedWallet`, which a `Wallet` is, so a double that declares `wallet: Wallet` needs the wider type.
+- A server: section 4 of the app data spec has the five routes. Check each header with
+  `verifyAppDataHeader` and compare `ifHash` with `appDataRecordHash`. Store a reader list only when
+  `appDataReadersReplace` is `true` for it and the one you hold. `unknownProfile`, `tooLarge` and
+  `quotaExceeded` are now in `ERROR_CODES` with no fallback, since servers already send them.
+- A server or a game that signs documents of its own: a profile, a profile removal, a descriptor and a
+  news feed no longer verify with a top-level `minter` field. Beacon's own builders never write one.
+  The rule keeps an item's signature from passing for such a document.
+- Everyone: `originForHost` and `serverForHost` now use `http` only for a whole private IPv4 address. A
+  public name such as `10.example.com` used to get `http` and now gets `https`.
+
 ## 1.8.0
 
 Release 1.8.0 adds profile removal (`doc/spec/identity.md` §6.3). Nothing is deprecated.

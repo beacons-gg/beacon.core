@@ -47,6 +47,25 @@ export {
   type ProfileWriteResult,
 } from "./client";
 
+// ── app data: a game's private saves, encrypted on the device and merged over several servers ──
+export type { AppDataCallOptions, AppDataFetchOptions, AppDataPutInput } from "./appData";
+export type {
+  AppDataBase,
+  AppDataCodec,
+  AppDataDeleteInput,
+  AppDataDeleteReport,
+  AppDataLinkApproval,
+  AppDataLinkApproved,
+  AppDataReadersReport,
+  AppDataReadersUpdate,
+  AppDataServerReport,
+  AppDataSides,
+  AppDataStore,
+  AppDataSyncInput,
+  AppDataSyncResult,
+  AppDataSyncStatus,
+} from "./appDataSync";
+
 // ── live: the read-only sockets (opened through the client) and the pure delta rules ──
 export {
   pushCells,
@@ -95,6 +114,7 @@ export {
   serversForCellsWithCapability,
   selectMailboxHost,
   selectMediaHost,
+  selectAppDataServers,
   mailboxEndpoint,
   serverHost,
   serverLabel,

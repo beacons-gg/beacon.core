@@ -21,7 +21,7 @@ import {
   signOpWithWallet,
   verifyDescriptor,
   verifyNews,
-  type Wallet,
+  type LinkedWallet,
 } from "@beaconsgg/identity";
 import {
   accessResultReadSchema,
@@ -71,13 +71,18 @@ import {
   UNDERSTANDS_HEADER,
 } from "@beaconsgg/protocol-types";
 import { ulid } from "ulid";
+import { appDataCalls, type AppDataCallOptions, type AppDataPutInput } from "./appData";
+import { appDataSync } from "./appDataSync";
+import { toBase64 } from "./base64";
 import { ID_HOST_RE, normalizeServerUrl, type ServerEntry } from "./servers";
 import {
   answerOrAbsent,
   answerOrRefusal,
+  inTime,
   isFault,
   jsonOrRefuse,
   jsonOrThrow,
+  jsonPost,
   parseOrThrow,
   refusalCode,
   REQUEST_TIMEOUT_MS,
@@ -85,8 +90,8 @@ import {
   ServerError,
   timedFetch,
   trimUrl,
+  type ReadSchema,
   type WireFetch,
-  type WireRequest,
   type WireResponse,
 } from "./transport";
 import { liveChannel, type LiveConnect } from "./live";
@@ -293,11 +298,6 @@ export interface AccessReply {
   message?: string;
 }
 
-/** A schema the client reads a reply with: what its `safeParse` returns is all the client uses. */
-type ReadSchema<T> = {
-  safeParse(value: unknown): { success: true; data: T } | { success: false };
-};
-
 /** The result of `client.report`: the new report's id, or the server's refusal. */
 export interface ReportReply {
   /** `true` when the server recorded the report. */
@@ -401,10 +401,11 @@ export interface VerifyServerOptions {
  */
 export function createClient(config: ClientConfig = {}) {
   const now = config.now ?? (() => Date.now());
+  // Not `??`: an explicit `null` (no timeout) must survive the default.
+  const timeoutMs = config.timeoutMs === undefined ? REQUEST_TIMEOUT_MS : config.timeoutMs;
   const request = timedFetch({
     fetch: config.fetch ?? ((url, init) => fetch(url, init)),
-    // Not `??`: an explicit `null` (no timeout) must survive the default.
-    timeoutMs: config.timeoutMs === undefined ? REQUEST_TIMEOUT_MS : config.timeoutMs,
+    timeoutMs,
     understands: config.understands,
   });
 
@@ -434,14 +435,15 @@ export function createClient(config: ClientConfig = {}) {
    * signed envelope the client produces comes from here, so every write names its game.
    */
   function signFor(
-    wallet: Wallet,
+    wallet: LinkedWallet,
     intent: { op: string; room?: string; params: Record<string, unknown>; nonce?: string },
+    named: { game?: string } = game,
   ): OpEnvelope {
     return signOpWithWallet(wallet, {
       op: intent.op,
       ...(intent.room !== undefined ? { room: intent.room } : {}),
       nonce: intent.nonce ?? ulid(),
-      ...game,
+      ...named,
       params: intent.params,
     });
   }
@@ -451,7 +453,7 @@ export function createClient(config: ClientConfig = {}) {
   async function postSigned<T>(
     server: string,
     path: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     intent: { op: string; params: Record<string, unknown>; nonce?: string },
   ): Promise<T> {
     const url = routeUrl(server, path);
@@ -461,7 +463,7 @@ export function createClient(config: ClientConfig = {}) {
   // Same-nonce retry is the server's replay rule (beacon.server `doc/spec/room-operation.md` §6.2).
   function sendOp(
     server: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     roomId: string,
     op: string,
     params: Record<string, unknown>,
@@ -473,7 +475,7 @@ export function createClient(config: ClientConfig = {}) {
   /** Sign a room op and POST it to the room's ops route, with any extra headers. */
   async function postOp(
     server: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     room: string,
     intent: { op: string; params: Record<string, unknown>; nonce?: string },
     headers?: Record<string, string>,
@@ -487,7 +489,7 @@ export function createClient(config: ClientConfig = {}) {
   // its `OpResult` instead of applying the op again (beacon.server `doc/spec/room-operation.md` §6.2).
   async function sendOpWithRetry(
     server: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     roomId: string,
     op: string,
     params: Record<string, unknown>,
@@ -512,13 +514,17 @@ export function createClient(config: ClientConfig = {}) {
     throw lastErr ?? new Error("sendOpWithRetry: exhausted attempts");
   }
 
-  function placeRoom(server: string, wallet: Wallet, params: PlaceParams): Promise<PlaceResult> {
+  function placeRoom(
+    server: string,
+    wallet: LinkedWallet,
+    params: PlaceParams,
+  ): Promise<PlaceResult> {
     return postSigned(server, "/rooms", wallet, { op: "place", params });
   }
 
   function reportScout<C extends ScoutConfig>(
     server: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     scout: ScoutReportInput<C>,
   ): Promise<ScoutResult> {
     const expiresAt = new Date(now() + (scout.ttlSec ?? 300) * 1000).toISOString();
@@ -535,7 +541,7 @@ export function createClient(config: ClientConfig = {}) {
     });
   }
 
-  function cancelScout(server: string, wallet: Wallet, unique: string): Promise<ScoutResult> {
+  function cancelScout(server: string, wallet: LinkedWallet, unique: string): Promise<ScoutResult> {
     return postSigned(server, "/scouts", wallet, { op: "cancel", params: { unique } });
   }
 
@@ -544,7 +550,7 @@ export function createClient(config: ClientConfig = {}) {
   // `doc/spec/mailbox-and-media.md` §5.3).
   async function putMedia(
     server: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     media: { hash: string; type: string; size: number; base64: string },
   ): Promise<MediaPutResult> {
     const env = signFor(wallet, {
@@ -567,7 +573,7 @@ export function createClient(config: ClientConfig = {}) {
   async function postSignedOrThrow<T>(
     server: string,
     path: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     intent: { op: string; params: Record<string, unknown>; nonce?: string },
   ): Promise<T> {
     const url = routeUrl(server, path);
@@ -578,7 +584,7 @@ export function createClient(config: ClientConfig = {}) {
   async function uploadSignedOrThrow<T>(
     server: string,
     path: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     intent: { op: string; params: Record<string, unknown> },
     dataBase64: string,
   ): Promise<T> {
@@ -767,7 +773,7 @@ export function createClient(config: ClientConfig = {}) {
   // submission is attributed, rate-limited and block-gated like any other signed op.
   function proposePlace(
     server: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     params: PlaceProposeParams,
     nonce?: string,
   ): Promise<ProposeResult> {
@@ -783,7 +789,7 @@ export function createClient(config: ClientConfig = {}) {
   // Always sends a `limit`, so a full page is known to be full and `nextCursor` can say so.
   async function fetchMyProposals(
     server: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     params: PlaceProposalsFetchParams = {},
   ): Promise<MyProposalsResult> {
     const limit = params.limit ?? PROPOSALS_PAGE;
@@ -798,7 +804,7 @@ export function createClient(config: ClientConfig = {}) {
 
   function sendMail(
     server: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     to: DidKey,
     body: string,
   ): Promise<MailboxSendResult> {
@@ -810,7 +816,7 @@ export function createClient(config: ClientConfig = {}) {
   async function postSignedRead<T>(
     server: string,
     path: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     intent: { op: string; params: Record<string, unknown> },
     schema: ReadSchema<T>,
   ): Promise<T> {
@@ -823,7 +829,11 @@ export function createClient(config: ClientConfig = {}) {
   }
 
   // Read through the read twin, so a player never shows as admitted on a value this build cannot read.
-  function requestAccess(server: string, wallet: Wallet, note?: string): Promise<AccessReply> {
+  function requestAccess(
+    server: string,
+    wallet: LinkedWallet,
+    note?: string,
+  ): Promise<AccessReply> {
     return postSignedRead<AccessReply>(
       server,
       "/access/request",
@@ -836,7 +846,7 @@ export function createClient(config: ClientConfig = {}) {
     );
   }
 
-  function fetchAccess(server: string, wallet: Wallet): Promise<AccessReply> {
+  function fetchAccess(server: string, wallet: LinkedWallet): Promise<AccessReply> {
     return postSignedRead<AccessReply>(
       server,
       "/access/status",
@@ -848,7 +858,7 @@ export function createClient(config: ClientConfig = {}) {
 
   function report(
     server: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     target: ReportTarget,
     reason: ReportReason,
     note?: string,
@@ -869,7 +879,7 @@ export function createClient(config: ClientConfig = {}) {
   // an unknown state reads as `open`.
   function fetchMyReports(
     server: string,
-    wallet: Wallet,
+    wallet: LinkedWallet,
     params: ReportsMineParams = {},
   ): Promise<MyReportsReply> {
     return postSignedRead<MyReportsReply>(
@@ -883,17 +893,17 @@ export function createClient(config: ClientConfig = {}) {
 
   // A fresh nonce every call: the server answers a reused read nonce with 409 instead of replaying a
   // captured inbox read.
-  function fetchMail(server: string, wallet: Wallet): Promise<MailboxFetchResult> {
+  function fetchMail(server: string, wallet: LinkedWallet): Promise<MailboxFetchResult> {
     return postSigned(server, "/mailbox/fetch", wallet, { op: "mailbox.fetch", params: {} });
   }
 
-  function ackMail(server: string, wallet: Wallet, ids: string[]): Promise<MailboxAckResult> {
+  function ackMail(server: string, wallet: LinkedWallet, ids: string[]): Promise<MailboxAckResult> {
     return postSigned(server, "/mailbox/ack", wallet, { op: "mailbox.ack", params: { ids } });
   }
 
   // `doc/spec/mailbox-client.md` §8. Kept beside the REST mailbox ops so every mailbox op name and
   // the fresh-nonce rule live in one place; the socket stays identity-free by taking a thunk.
-  function buildMailboxSubscribe(wallet: Wallet): OpEnvelope {
+  function buildMailboxSubscribe(wallet: LinkedWallet): OpEnvelope {
     return signFor(wallet, { op: "mailbox.subscribe", params: {} });
   }
 
@@ -936,7 +946,7 @@ export function createClient(config: ClientConfig = {}) {
   // `deviceRevoked` for a revoked device and `unknownRoom` for a valid one, with no side effects. The
   // probe declares `code:deviceRevoked` whatever this client declares: every server in the skew
   // window knows the code, so `denied` then means only the block.
-  async function probeDevice(server: string, wallet: Wallet): Promise<DeviceProbe> {
+  async function probeDevice(server: string, wallet: LinkedWallet): Promise<DeviceProbe> {
     const room = `${ulid()}@probe.invalid`; // valid GlobalId shape, never placed
     // First, so a server that keeps only the first markers of a long declaration still reads it.
     const declared = formatUnderstands(["code:deviceRevoked", ...(config.understands ?? [])]);
@@ -958,6 +968,23 @@ export function createClient(config: ClientConfig = {}) {
     if (code === undefined) throw new ServerError(200);
     return { status: "unknown", code };
   }
+
+  // `doc/spec/app-data.md`. The calls sign one request each, and the sync is built on them.
+  const appData = appDataCalls({
+    request,
+    sign: (wallet, intent, slug) => signFor(wallet, intent, { game: slug }),
+    game: config.game,
+    timeoutMs,
+  });
+  const saves = appDataSync({
+    calls: appData,
+    // Bounded to the end of the reply, as the calls are: the sync waits for every server.
+    fetchProfile: (server, did) =>
+      inTime(server, timeoutMs, () => fetchProfile(server, did)).catch(() => null),
+    publishProfile: (server, profile) =>
+      inTime(server, timeoutMs, () => publishProfile(server, profile)),
+    now,
+  });
 
   // The methods' reader-facing docs sit on this object, where the type of `BeaconClient` (and so an
   // editor's hover and the SDK reference) picks them up; the functions above keep only notes for
@@ -1468,6 +1495,145 @@ export function createClient(config: ClientConfig = {}) {
      */
     probeDevice,
     /**
+     * Keep one of the game's saves in step on every app data server: read what each server holds,
+     * merge what this device hasn't seen and write the result back (`doc/spec/app-data.md` §7).
+     *
+     * Call the method when the game opens, after a change worth keeping and when the player leaves.
+     * Pass the data and the `base` the last sync returned, then store the returned `data` and `base`
+     * together in one write. Your `merge` runs only when another device changed the save too.
+     *
+     * The save is encrypted before it leaves the device, so no server can read it. One server that
+     * is down or full never stops the others: read `status`, and each server's outcome in `servers`.
+     * Two syncs of one save with the same `store` run one after the other.
+     *
+     * @throws `TypeError` when neither `game` nor the client names a game, or when `base` belongs to
+     * another save. `AppDataError` with `tooLarge` for data over the size cap, and with
+     * `noAccountKey` for a linked device that has no reader list. Any error from your `merge` or
+     * `codec`. Nothing is written when the method throws before the first write.
+     *
+     * @example
+     * ```ts
+     * const result = await client.syncAppData({
+     *   servers: selectAppDataServers(registry),
+     *   wallet,
+     *   name: "main",
+     *   local: saved.data,
+     *   base: saved.base,
+     *   store: AsyncStorage,
+     *   profile,
+     *   merge: ({ local, remote }) => ({ cards: [...new Set([...local.cards, ...remote.cards])] }),
+     * });
+     * if (result.status !== "newer") await save({ data: result.data, base: result.base });
+     * ```
+     */
+    syncAppData: saves.sync,
+    /**
+     * Delete one save on every server given, and record the deletion so the player's other devices
+     * delete their copy at their next sync. A deletion needs no membership and has no write limit.
+     *
+     * Delete the data on this device yourself, with its `base`. A server that didn't answer keeps its
+     * copy until you call the method again or another device syncs.
+     *
+     * @returns Each server's outcome, and `ok` when all of them deleted the save.
+     */
+    deleteAppData: saves.deleteOne,
+    /**
+     * Delete everything the account keeps on the servers given, in every game.
+     *
+     * Use this when a player deletes their account. `openProfileAppData` in `@beaconsgg/identity`
+     * lists the servers of every game, so read that list first and remove the profile last. Pass each
+     * origin to {@link addServer} to get its entry. The servers you don't pass keep their copies.
+     *
+     * @returns Each server's outcome, and `ok` when all of them deleted everything.
+     */
+    deleteAllAppData: saves.deleteEverything,
+    /**
+     * Change which linked devices can open a game's saves, or tell them that the game's servers
+     * changed. Needs the account root (`doc/spec/app-data.md` §6).
+     *
+     * Call the method after the player removes a linked device or picks other servers for the game.
+     * A new list goes to every server, and existing saves are encrypted once more for a device that
+     * was added. Without linked devices there is nothing to do, and `readers` comes back `null`.
+     *
+     * Taking a device off the list keeps it from opening later saves. Also revoke the device in the
+     * player's profile, so servers refuse its requests.
+     *
+     * Pass the list your app keeps as `readers`. A server that doesn't answer may have a newer list
+     * than the others, which would later undo this change. Without `readers` the method therefore needs
+     * an answer from every server. Leave a server that is gone for good out of `formerServers`.
+     *
+     * @throws `Error` when a server didn't answer and you passed no `readers`, when a newer app wrote the
+     * list and when the list would have more than 8 devices.
+     */
+    updateAppDataReaders: saves.updateReaders,
+    /**
+     * Approve another game's request to be linked to this account, for that one game
+     * (`doc/spec/app-data.md` §6.2). Needs the account root.
+     *
+     * Read the request with `readAppDataLink`. Show the player which game is asking and that linking
+     * lets the game act as their account, and call this only after they agree. Then publish a profile
+     * that lists the new device and names the game's servers, and send `text` back to the game.
+     *
+     * @returns The new device's authorization, the new reader list and the answer as `text`.
+     * @throws `TypeError` without a server, `Error` when the profile revokes the device, and as
+     * {@link updateAppDataReaders} does.
+     */
+    approveAppDataLink: saves.approveLink,
+    /**
+     * Ask one server which saves it holds for this account and game, without downloading any of
+     * them. {@link syncAppData} does this for you.
+     *
+     * Nothing in the reply is verified. Check a header with `verifyAppDataHeader` in
+     * `@beaconsgg/identity`, the reader list with `verifyAppDataReaders` and `deletedAll` with
+     * `verifyAppDataDeleteAll`.
+     *
+     * @param server - The server's entry. The request is signed for the server's own name, so the
+     * entry has to be verified.
+     * @param names - The saves to ask about, at most 64. Leave the list out for every save.
+     * @returns The saves, or the server's refusal as `{ ok: false, error }`.
+     * @throws {@link ApiError} with the code `writeLocked` from a locked server, a fault
+     * ({@link isFault}), and `TypeError` for an unverified server or a missing `game`.
+     */
+    checkAppData: appData.check,
+    /**
+     * Download one save from one server, still encrypted. {@link syncAppData} does this for you.
+     *
+     * Check the header with `verifyAppDataHeader`, and open `data`, which is base64, with
+     * `openAppData`. Both are in `@beaconsgg/identity`.
+     *
+     * @param options - Pass the `size` from the header {@link checkAppData} returned. The timeout then
+     * fits the save.
+     * @returns The save, or the server's refusal as `{ ok: false, error }`. `save` is absent when the
+     * server holds nothing under the name.
+     * @throws As {@link checkAppData} does.
+     */
+    fetchAppData: appData.fetch,
+    /**
+     * Write one encrypted save, or the record of its deletion, to one server. {@link syncAppData}
+     * does this for you.
+     *
+     * The write goes through only while the server holds exactly the record that `ifHash` names.
+     * Otherwise the server refuses it as `stale` and sends what it holds in `save`.
+     *
+     * @returns The save as the server now holds it, or the refusal as `{ ok: false, error }`.
+     * @throws As {@link checkAppData} does.
+     */
+    putAppData: (
+      server: ServerEntry,
+      wallet: LinkedWallet,
+      { body, ...input }: AppDataPutInput,
+      options?: AppDataCallOptions,
+    ) => appData.put(server, wallet, { ...input, data: body && toBase64(body) }, options),
+    /**
+     * Give one server a newer reader list, from any device of the account. {@link syncAppData} does
+     * this for you.
+     *
+     * @returns The version the server now holds, or the refusal as `{ ok: false, error }`: `stale`
+     * with the newer list in `readers` when the server already has one.
+     * @throws As {@link checkAppData} does.
+     */
+    putAppDataReaders: appData.putReaders,
+    /**
      * Open a socket to a room's live channel and call `onDelta` with each change to the room.
      *
      * Apply the changes in `version` order. When a `version` is skipped, read the room again with
@@ -1557,7 +1723,8 @@ export interface NewsRead {
  *
  * Every call except a best-effort one throws a fault and never returns it, so whatever such a call
  * returns is the server's own answer. The best-effort calls are `fetchProfile`, `fetchBestProfile`,
- * `pingServer` and `addServer`. A fault is a 5xx, a reply the server did not send (such as a proxy's
+ * `pingServer` and `addServer`. The app data calls that take several servers report each one's fault
+ * as `unreachable` instead of throwing it. A fault is a 5xx, a reply the server did not send (such as a proxy's
  * page), a timeout or a lost connection, and {@link isFault} is `true` for its error. A refusal is
  * the server's own `{ ok: false, error }`: a call returns it where its result has a place for it,
  * and throws it as an {@link ApiError} everywhere else ({@link isRefusal}). A locked server's
@@ -1610,14 +1777,5 @@ async function profileWrite(res: WireResponse): Promise<ProfileWriteResult> {
     ok: false,
     error: refused.error,
     ...(typeof refused.version === "number" ? { version: refused.version } : {}),
-  };
-}
-
-/** A JSON POST of `body`, with any extra headers. */
-function jsonPost(body: unknown, headers: Record<string, string> = {}): WireRequest {
-  return {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify(body),
   };
 }

@@ -34,6 +34,28 @@ export interface Wallet {
   readonly auth: DeviceAuthorization;
 }
 
+/**
+ * What signs ops for a player without the account root: the account's id, a device key and the
+ * root's authorization of that device.
+ *
+ * A linked device holds one. The device can do what any device key does, such as room ops and app
+ * data, and nothing that needs the root, such as changing the profile or minting a room. Every
+ * {@link Wallet} is also a `LinkedWallet`.
+ */
+export interface LinkedWallet {
+  /** The player's account, by id. */
+  readonly account: Pick<Account, "did">;
+  /** The device key that signs ops. */
+  readonly device: Device;
+  /** The account root's authorization of `device`. */
+  readonly auth: DeviceAuthorization;
+}
+
+/** Return `true` when the wallet holds the account root, and narrow it to a {@link Wallet}. */
+export function holdsAccountRoot(wallet: LinkedWallet): wallet is Wallet {
+  return "root" in wallet.account;
+}
+
 /** The options of {@link walletFromMnemonic}: the device's authorization, and the BIP39 passphrase. */
 export interface MnemonicWalletOptions extends DeviceAuthorizationOptions {
   /**
@@ -85,7 +107,7 @@ export function walletFromMnemonic(mnemonic: string, options: MnemonicWalletOpti
  * Return the public part of a wallet, as the wire carries it: the account and device `did:key`s
  * and the device's authorization.
  */
-export function walletIdentity(wallet: Wallet): Identity {
+export function walletIdentity(wallet: LinkedWallet): Identity {
   return { account: wallet.account.did, device: wallet.device.did, auth: wallet.auth };
 }
 
@@ -120,7 +142,7 @@ export interface OpIntent {
  *
  * The client signs for you. Use this when you send an op without the client.
  */
-export function signOpWithWallet(wallet: Wallet, intent: OpIntent): OpEnvelope {
+export function signOpWithWallet(wallet: LinkedWallet, intent: OpIntent): OpEnvelope {
   const unsigned: UnsignedOpEnvelope = {
     op: intent.op,
     actor: wallet.account.did,

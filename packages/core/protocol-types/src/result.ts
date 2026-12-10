@@ -45,13 +45,27 @@ const NOT_FOUND_CODES = [
 type NotFoundCode = (typeof NOT_FOUND_CODES)[number];
 
 /**
+ * The codes of the capability routes (profiles, mailbox, media and app data) that servers sent
+ * before this list named them. Every client already receives them, so they have no fallback: giving
+ * them one would change what an installed app is told.
+ */
+const CAPABILITY_CODES = [
+  "unknownProfile", // 404: the account has no profile on this server
+  "tooLarge", // 413: the body is over the server's limit
+  "quotaExceeded", // 413: the account's quota or the server's storage is full
+] as const;
+type CapabilityCode = (typeof CAPABILITY_CODES)[number];
+
+/**
  * Every error code a refused op can carry in `error`, and the 404 codes of the routes.
  * {@link ErrorCode} says what each one means.
  *
  * The first 13 codes and `unknownRoute` are the baseline every client understands. A server sends a
  * later code only to a client that declares it, and the older code `CODE_FALLBACKS` names to any
  * other client. The 404 codes that name what is missing fall back to `unknownRoute`, at 404 only
- * (`NOT_FOUND_FALLBACKS`). Both lists are in `@beaconsgg/protocol-types/server`.
+ * (`NOT_FOUND_FALLBACKS`). Both lists are in `@beaconsgg/protocol-types/server`. `unknownProfile`,
+ * `tooLarge` and `quotaExceeded` have no fallback: the routes that send them always have, so every
+ * client gets them as they are.
  *
  * `gameNotAdmitted` and `denied` are both a 403 and call for different responses. After `denied`,
  * retry nothing on that server as that player. After `gameNotAdmitted`, stop offering that server
@@ -70,6 +84,7 @@ export const ERROR_CODES = [
   "notMember", // the server takes writes from members only (`accessLevel` request | private)
   UNKNOWN_ROUTE,
   ...NOT_FOUND_CODES,
+  ...CAPABILITY_CODES,
 ] as const;
 
 /** Validates an {@link ErrorCode}: one of {@link ERROR_CODES}. */
@@ -104,8 +119,13 @@ export const errorCodeSchema = z.enum(ERROR_CODES);
  *   object, a place proposal or an import run that doesn't exist. `unknownPlace` and `unknownMedia`
  *   are also the 400 of a proposal that names a missing place or file.
  * - `noAbout`: a 404 for a server that has no about text.
+ * - `unknownProfile`: a 404 for an account with no profile on this server. An app data write needs
+ *   a profile there, so publish the profile and try again.
+ * - `tooLarge`: a 413 for a body over the server's limit.
+ * - `quotaExceeded`: a 413 when the account's quota or the server's storage is full.
  *
- * Declare `code:<name>` (see `UNDERSTANDS_HEADER`) to receive the five 404 codes. Without it a
+ * Declare `code:<name>` (see `UNDERSTANDS_HEADER`) to receive the five 404 codes from
+ * `unknownPlace` to `noAbout`. Without it a
  * server answers `unknownRoute` at the same 404.
  */
 export type ErrorCode = z.infer<typeof errorCodeSchema>;
@@ -120,7 +140,8 @@ export type ErrorCode = z.infer<typeof errorCodeSchema>;
  *
  * Exactly the codes after the baseline, each to a baseline code, so one lookup is always enough and
  * a new code without a fallback does not compile. The 404 codes that name a missing thing are in
- * `NOT_FOUND_FALLBACKS` instead, since they fall back only at 404.
+ * `NOT_FOUND_FALLBACKS` instead, since they fall back only at 404. `unknownProfile`, `tooLarge` and
+ * `quotaExceeded` have none, since every client already receives them.
  */
 export const CODE_FALLBACKS = {
   deviceRevoked: "denied",
@@ -128,7 +149,7 @@ export const CODE_FALLBACKS = {
   gameNotAccepted: "denied", // not `gameNotAdmitted`: one room refuses, not the whole server
   notMember: "denied",
 } as const satisfies Record<
-  Exclude<ErrorCode, BaselineErrorCode | NotFoundCode>,
+  Exclude<ErrorCode, BaselineErrorCode | NotFoundCode | CapabilityCode>,
   BaselineErrorCode
 >;
 

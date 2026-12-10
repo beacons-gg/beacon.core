@@ -192,6 +192,7 @@ describe("multi-device", () => {
         displayName: "Wren",
         avatar: "emoji:🐦",
         services: [{ type: "mailbox", endpoint: "beacon.example" }],
+        appData: { game: "example", servers: ["https://beacon.example"] },
       });
       expect(PROFILE_OWNED_FIELDS).toEqual(new Set([...Object.keys(full), "keyAgreement"]));
       const known = new Set(Object.keys(profileDocSchema.shape));
@@ -322,6 +323,16 @@ describe("bestVerifiedProfile — the fan-out selection rule (the fold of accept
     expect(bestVerifiedProfile(account.did, [v1, other, v2, null])?.displayName).toBe("New");
     expect(bestVerifiedProfile(account.did, [v1, tampered])?.displayName).toBe("Old");
     expect(bestVerifiedProfile(account.did, [null, other])).toBeNull();
+  });
+
+  it("reads the newest one at an earlier time, when none of its devices had expired", () => {
+    const account = createAccount();
+    const { did } = createDevice();
+    const auth = authorizeDevice(account, did, { expires: "2020-01-01T00:00:00Z" });
+    const v1 = buildProfile(account, { version: 1, devices: [] });
+    const v2 = buildProfile(account, { version: 2, devices: [{ did, auth }] });
+    expect(bestVerifiedProfile(account.did, [v1, v2])).toBe(v1);
+    expect(bestVerifiedProfile(account.did, [v1, v2], 0)).toBe(v2);
   });
 });
 

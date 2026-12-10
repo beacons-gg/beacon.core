@@ -291,16 +291,14 @@ export function originForHost(endpoint: string): string {
   return `${schemeForHost(trimmed)}://${trimmed}`;
 }
 
+/** A whole private or loopback IPv4 address. `10.example.com` starts like one and is a public name. */
+const PRIVATE_IPV4 =
+  /^(?:(?:127|10)(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})$/;
+
 /** `http` for a local or private `host[:port]` (see {@link originForHost}), `https` otherwise. */
 function schemeForHost(authority: string): "http" | "https" {
   const host = authority.split(":")[0] ?? authority;
-  const isLocal =
-    host === "localhost" ||
-    host.endsWith(".local") ||
-    /^127\./.test(host) ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+  const isLocal = host === "localhost" || host.endsWith(".local") || PRIVATE_IPV4.test(host);
   return isLocal ? "http" : "https";
 }
 

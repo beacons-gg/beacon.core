@@ -7,6 +7,8 @@ import type {
 import type { ServerDescriptorBody } from "./descriptor";
 import type { RoomBirth, ItemBirth, ScoutBirth } from "./provenance";
 
+export { APP_DATA_VECTORS, type AppDataVectors } from "./app-data-conformance";
+
 /**
  * The two fixed keys every vector is signed with, given both ways. `privateKey`/`publicKey` are the
  * raw Ed25519 material (hex), so an implementation can check its JCS and Ed25519 without BIP39. The

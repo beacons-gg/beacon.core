@@ -132,14 +132,16 @@ account root. Both are keys.
 
 ### 5.1 What gets signed
 
-| Artifact                                         | Signed by                 | Purpose                                          |
-| ------------------------------------------------ | ------------------------- | ------------------------------------------------ |
-| Device authorization (the root authorizes a key) | the account root          | lets a device sign for the account               |
-| Op envelope (a placement or a mailbox send)      | an authorized device key  | attribution, roles and replay protection         |
-| Provenance (`mintedBy` over birth fields)        | the minter's key          | trust and block lists (§9)                       |
-| Profile document (§6)                            | the account root          | proves the published profile is the player's     |
-| Profile removal (§6.3)                           | the account root          | proves the player asked a server to drop it      |
-| Server descriptor                                | the server's account root | proves a server's advertisement (discovery §3.2) |
+| Artifact                                         | Signed by                 | Purpose                                                          |
+| ------------------------------------------------ | ------------------------- | ---------------------------------------------------------------- |
+| Device authorization (the root authorizes a key) | the account root          | lets a device sign for the account                               |
+| Op envelope (a placement or a mailbox send)      | an authorized device key  | attribution, roles and replay protection                         |
+| Provenance (`mintedBy` over birth fields)        | the minter's key          | trust and block lists (§9)                                       |
+| Profile document (§6)                            | the account root          | proves the published profile is the player's                     |
+| Profile removal (§6.3)                           | the account root          | proves the player asked a server to drop it                      |
+| A private save or its deletion                   | an authorized device key  | proves which device wrote it ([app data](app-data.md) §3)        |
+| The list of devices that read a game's saves     | the account root          | keeps a server from adding a reader ([app data](app-data.md) §6) |
+| Server descriptor                                | the server's account root | proves a server's advertisement (discovery §3.2)                 |
 
 An op is attributed to the account (`actor` is the account DID) and signed by a device key. The op
 carries the root-signed authorization for that device inline:
@@ -182,6 +184,11 @@ A room's whole policy is part of what its minter signs. A placer therefore can't
 object. `unique` is spread after `birth`, so a `birth.unique` can never shadow the real `unique` in
 the signed bytes.
 
+A `minter` field marks signed bytes as provenance. An account root signs items and also its own
+documents, such as the profile and an app data reader list. A game picks an item's birth fields, so it
+could pick the fields of such a document. No document with a `proof` therefore has a `minter`, and a
+reader refuses one that does.
+
 ### 5.2 Verification
 
 `verifyOp` checks an envelope entirely offline, in this order:
@@ -223,14 +230,14 @@ same status: `invalid` in place of `clockSkew` and `denied` in place of `deviceR
 
 ### 5.3 Crypto choices
 
-| Concern                 | Choice                                                     | Reason                                                                                                    |
-| ----------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Signature scheme        | Ed25519 through `@noble/ed25519`                           | small keys and signatures native to `did:key`; pure JavaScript runs in React Native with no `node:crypto` |
-| Signature encoding      | base64url with no padding                                  | URL-safe and compact                                                                                      |
-| Canonical serialization | JCS canonical JSON (RFC 8785), `canonicalJson`             | signer and verifier must hash the same bytes                                                              |
-| Identifier method       | `did:key` for the account root                             | self-certifying, with nothing to host                                                                     |
-| Content ids             | SHA-256, base64url with no padding (`sha256Base64url`)     | a media hash is also a valid GlobalId `unique`                                                            |
-| Encryption              | none today, with `keyAgreement` reserved for an X25519 key | an Ed25519 signing key must not be converted for encryption, so encryption would need a separate key      |
+| Concern                 | Choice                                                                               | Reason                                                                                                           |
+| ----------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| Signature scheme        | Ed25519 through `@noble/ed25519`                                                     | small keys and signatures native to `did:key`; pure JavaScript runs in React Native with no `node:crypto`        |
+| Signature encoding      | base64url with no padding                                                            | URL-safe and compact                                                                                             |
+| Canonical serialization | JCS canonical JSON (RFC 8785), `canonicalJson`                                       | signer and verifier must hash the same bytes                                                                     |
+| Identifier method       | `did:key` for the account root                                                       | self-certifying, with nothing to host                                                                            |
+| Content ids             | SHA-256, base64url with no padding (`sha256Base64url`)                               | a media hash is also a valid GlobalId `unique`                                                                   |
+| Encryption              | X25519 and XChaCha20-Poly1305, for private saves only ([app data](app-data.md) §3.2) | an Ed25519 signing key must not be converted for encryption, so HKDF derives a separate X25519 key from the root |
 
 Verification uses the ZIP215 rules that `@noble/ed25519` defaults to. A signature is therefore not
 a unique id for a key and message pair. Beacon keys idempotency on the op's ULID `nonce` and never on
@@ -256,6 +263,7 @@ a DID document plus public profile fields:
   ],
   "revoked": ["did:key:OLDPHONE"],
   "services": [{ "type": "mailbox", "endpoint": "beacon.example" }],
+  "appData": { "<label>": "<sealed server list>" }, // one entry for each game (app data §5)
   "updated": "2026-11-11T09:30:00Z",
   "proof": { "type": "Ed25519", "key": "did:key:ROOT", "sig": "…" },
 }
@@ -275,7 +283,11 @@ a DID document plus public profile fields:
 - **`services` advertises endpoints.** A `mailbox` entry names the server that holds the player's
   mailbox (see the [mailbox client spec](mailbox-client.md) §6).
 - **The root signs the whole document,** so any host can serve a copy that a reader verifies.
-- **`keyAgreement` is reserved** for an X25519 key if Beacon ever encrypts. No build writes it.
+- **`appData` says which servers hold the player's private saves.** Each entry is sealed for the
+  account, so a reader learns how many games there are and never which. `buildProfile` sets the entry
+  of one game and carries the others (see the [app data spec](app-data.md) §5).
+- **`keyAgreement` is reserved** and no build writes it. Private saves don't need it: the account's
+  X25519 key comes from the root, and a linked device reads it from the game's reader list.
 
 **Fields a build doesn't know survive in both directions.** A reader checks the shape with the read
 schema and the signature over the body as received. A field from a newer app therefore still
@@ -302,7 +314,8 @@ A device that returns gets a fresh key.
 document's canonical JSON with `proof` included. Every writer and server therefore measures the same
 number. The cap holds hundreds of devices or about a thousand revocations. `buildProfile` throws
 `ProfileTooLargeError` rather than return a document over the cap. Fields a build only carries
-forward give way first: a revocation must go out even when an older copy is already at the cap.
+forward give way first, and the `appData` entries of other games after them. A revocation must go out
+even when an older copy is already at the cap.
 
 The Beacon server publishes, serves and removes profiles on three routes:
 

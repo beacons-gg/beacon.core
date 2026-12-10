@@ -42,6 +42,20 @@ export interface WireResponse {
  */
 export type WireFetch = (url: string, init: WireRequest) => Promise<WireResponse>;
 
+/** A JSON POST of `body`, with any extra headers. */
+export function jsonPost(body: unknown, headers: Record<string, string> = {}): WireRequest {
+  return {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  };
+}
+
+/** A schema the client reads a reply with: what its `safeParse` returns is all the client uses. */
+export type ReadSchema<T> = {
+  safeParse(value: unknown): { success: true; data: T } | { success: false };
+};
+
 /**
  * Remove trailing slashes from a server origin, so that appending a path such as `/rooms` gives one
  * slash.
@@ -486,7 +500,7 @@ export const REQUEST_TIMEOUT_MS = 15_000;
 
 /**
  * The error thrown when a request gets no response headers within its timeout
- * ({@link REQUEST_TIMEOUT_MS} by default).
+ * ({@link REQUEST_TIMEOUT_MS} by default). For an app data call the whole reply has to arrive in time.
  *
  * The server may or may not have applied the op. `sendOpWithRetry` retries it with the same nonce,
  * and the server replays any result it already committed instead of applying the op twice
@@ -496,6 +510,34 @@ export class RequestTimeoutError extends Error {
   constructor(url: string, timeoutMs: number) {
     super(`request timed out after ${timeoutMs}ms: ${url}`);
     this.name = "RequestTimeoutError";
+  }
+}
+
+/**
+ * Run a request and the read of its reply under one limit, and throw a {@link RequestTimeoutError}
+ * when it runs out. {@link timedFetch} stops counting at the headers, so a call that has to end
+ * whatever the server does, such as one of several a sync waits for, runs in here instead.
+ *
+ * @param run - Gets the signal that aborts the request, so a late one frees its connection.
+ */
+export async function inTime<T>(
+  url: string,
+  timeoutMs: number | null,
+  run: (signal?: AbortSignal) => Promise<T>,
+): Promise<T> {
+  if (timeoutMs === null) return run();
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new RequestTimeoutError(url, timeoutMs));
+      controller.abort();
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([run(controller.signal), late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

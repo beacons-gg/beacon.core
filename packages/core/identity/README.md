@@ -11,7 +11,10 @@ Stable. The server and the React Native or Expo client run the package unchanged
 The crypto is Ed25519 over [`@noble/ed25519`](https://github.com/paulmillr/noble-ed25519) and
 [`@noble/hashes`](https://github.com/paulmillr/noble-hashes). Base encodings come from
 [`@scure/base`](https://github.com/paulmillr/scure-base) and BIP39 from
-[`@scure/bip39`](https://github.com/paulmillr/scure-bip39). The package uses **no `node:crypto` and
+[`@scure/bip39`](https://github.com/paulmillr/scure-bip39). Private saves use
+[`@noble/ciphers`](https://github.com/paulmillr/noble-ciphers),
+[`@noble/curves`](https://github.com/paulmillr/noble-curves) and
+[`fflate`](https://github.com/101arrowz/fflate). The package uses **no `node:crypto` and
 no Node built-ins** on purpose, so the same code runs in the React Native or Expo client and on the
 server. The package wires the synchronous SHA-512 into `@noble/ed25519` at import. Signing and
 verification then work without the async `subtle` API of WebCrypto.
@@ -50,10 +53,13 @@ The signer and the verifier therefore canonicalize identical bytes.
 | Authorization | `authorizeDevice(account, device, { issued?, expires? })` signs an optional `expires`. `verifyDeviceAuthorization` runs offline and honors `expires`. The type is `DeviceAuthorizationOptions`. |
 | Wallet | `createWallet({ issued?, expires? })`, `walletFromMnemonic(phrase, { issued?, expires?, passphrase? })`, `walletIdentity` and `signOpWithWallet`. The types are `Wallet`, `MnemonicWalletOptions` and `OpIntent`. |
 | Profile and revocation | `buildProfile`, `verifyProfile`, `acceptProfile`, `isDeviceRevoked` and `ProfileTooLargeError`. `acceptProfile` is the rollback guard. The types are `ProfileInput` and `ProfileAcceptance`. |
+| Private saves | `sealAppData` and `openAppData` encrypt and decrypt a save, `buildAppDataDeletion` signs its deletion and `verifyAppDataHeader` checks either one. `appDataWriters` lists the devices a save's data came through. `verifyAppDataDeleteAll` checks the record of a deletion of everything. `appDataRecordHash`, `appDataIncludes`, `appDataReplaces`, `appDataSeenNumber` and `mergeAppDataSeen` tell records apart and order them. `encodeAppDataJson`, `decodeAppDataJson`, `newAppDataInstall`, `isNewerAppData`, `appDataAccountKey` and `appDataDeviceKey` are the parts. `AppDataError` carries a `reason`. |
+| Where saves are | `openProfileAppData` and `profileAppDataServers` read the profile's sealed entries. `openAppDataServers` reads the copy in a reader list. `buildProfile` takes `appData` to set one game's entry. |
+| Linked devices | `LinkedWallet` signs without the account root, and `holdsAccountRoot` tells the two kinds of wallet apart. `buildAppDataReaders`, `verifyAppDataReaders`, `appDataReadersReplace` and `newestAppDataReaders` handle the list of linked devices. `buildAppDataLink`, `readAppDataLink`, `buildAppDataLinkGrant`, `acceptAppDataLinkGrant` and `appDataLinkText` are the two halves of linking. |
 | Server descriptor | `signDescriptor(account, body)` signs the server's coverage advertisement with the server's own key. A client calls `verifyDescriptor(raw)` on the body as received before trusting the coverage. A `true` result narrows `raw` to a `ReceivedDescriptor`, and `readAccessLevel` reads its `accessLevel`. The type is `ServerDescriptorBody`. |
 | Ops | `opSigningInput`, `signOp` and `verifyOp`. `verifyOp` returns an `OpVerification`. |
 | Provenance (`mintedBy`) | `accountMinter` and `walletMinter` return a `Minter`. `signItemProvenance` and `verifyItemProvenance` take an `ItemBirth` for any game item. `signRoomProvenance` and `verifyRoomProvenance` take a `RoomBirth`. `signScoutProvenance` and `verifyScoutProvenance` take a `ScoutBirth`. |
-| Signing vectors (from `@beaconsgg/identity/conformance` and not the barrel) | `SIGNING_VECTORS` (a `SigningVector[]`), `SIGNING_VECTOR_KEYS` and `SIGNING_VECTOR_NOW`: the canonical bytes and signatures every signed artifact must reproduce. |
+| Signing vectors (from `@beaconsgg/identity/conformance` and not the barrel) | `SIGNING_VECTORS` (a `SigningVector[]`), `SIGNING_VECTOR_KEYS` and `SIGNING_VECTOR_NOW`: the canonical bytes and signatures every signed artifact must reproduce. `APP_DATA_VECTORS` holds sealed documents to open. |
 
 ## Signing vectors
 
@@ -75,7 +81,8 @@ An implementation or a consuming repository conforms when two things hold. The i
 canonical form of each `signed` equals `signingInput` byte for byte. The implementation's signature
 over that string with the named key equals `sig`. Verify with `now` set to `SIGNING_VECTOR_NOW` and
 never the current time, because one authorization expires. The suite also signs every `input` again
-through the exported signer. **A vector that stops matching is a break in the wire format.** Never
+through the exported signer. `APP_DATA_VECTORS` pins the other direction: an implementation conforms
+when it opens each sealed document and derives the same keys. **A vector that stops matching is a break in the wire format.** Never
 update the vector to make the test pass.
 
 ## Design notes

@@ -293,6 +293,26 @@ export function selectMediaHost(state: ServerRegistryState): string | undefined 
 }
 
 /**
+ * List the servers the player picked for this game's app data (the `setAppData` action), in the
+ * player's order. Pass the whole list to `client.syncAppData`.
+ *
+ * Unlike the other helpers here, this one also returns a server that can't be used now: one that
+ * didn't verify, was refused for a changed key or is not in the registry. Nothing goes to such a
+ * server. The sync reports it as `unverified` and can then tell "no save anywhere" apart from "the
+ * server with the save was not asked".
+ *
+ * The list is empty until the player or your game picks servers. Read `state.appDataOrigins` to tell
+ * "not chosen yet" apart from "turned off".
+ */
+export function selectAppDataServers(state: ServerRegistryState): ServerEntry[] {
+  return (state.appDataOrigins ?? []).map((origin) => {
+    const entry = state.servers.find((e) => e.origin === origin);
+    if (entry === undefined) return { origin, descriptor: null, verified: false };
+    return entryKeyRefused(state, entry) ? { ...entry, keyRefused: true } : entry;
+  });
+}
+
+/**
  * Turn a server origin into the `host[:port]` form a profile publishes as its mailbox `endpoint`:
  * `https://beacon.example/` becomes `beacon.example`.
  *

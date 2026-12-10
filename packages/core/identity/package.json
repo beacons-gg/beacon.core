@@ -47,10 +47,13 @@
   },
   "dependencies": {
     "@beaconsgg/protocol-types": "workspace:*",
+    "@noble/ciphers": "catalog:",
+    "@noble/curves": "catalog:",
     "@noble/ed25519": "catalog:",
     "@noble/hashes": "catalog:",
     "@scure/base": "catalog:",
-    "@scure/bip39": "catalog:"
+    "@scure/bip39": "catalog:",
+    "fflate": "catalog:"
   },
   "devDependencies": {
     "typescript": "catalog:",

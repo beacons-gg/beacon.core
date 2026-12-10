@@ -273,7 +273,7 @@ key. The minter need not be the player who places the room.
 `@beaconsgg/identity/conformance` exports `SIGNING_VECTORS`: fixed keys with the exact bytes and
 signatures core produces. The vectors cover device authorizations, ops, items, rooms, scouts,
 descriptors and profiles. An implementation in another language is compatible when it reproduces
-them.
+them. `APP_DATA_VECTORS` holds encrypted saves for it to open (section 5.7).
 
 ## 5. Talking to a server
 
@@ -283,6 +283,7 @@ them.
 - the reads;
 - the live channel with its reconnects;
 - descriptor verification and server choice;
+- private saves, merged over several servers;
 - key custody.
 
 You hand the SDK the platform pieces: the socket.io `io`, a key store and `fetch` if you want your
@@ -390,7 +391,8 @@ other client gets `unknownRoute` at the same 404.
 
 The client SDK follows one rule for errors. Every call except a best-effort one throws a fault and
 never returns it, so whatever such a call returns is the server's own answer. The best-effort calls
-are `fetchProfile`, `fetchBestProfile`, `pingServer` and `addServer`.
+are `fetchProfile`, `fetchBestProfile`, `pingServer` and `addServer`. `syncAppData` and the
+other calls that talk to several servers at once report each server's fault in their result.
 
 - A fault is any of these: a `5xx`, a timeout, a lost connection or a reply the server did not
   send. `isFault(err)` is `true` for its error: a `ServerError`, `RequestTimeoutError` or
@@ -449,7 +451,7 @@ and `disconnect()` then still ends only the one subscription.
 `verifyDescriptor` over the raw body before trusting anything in it, then read it with
 `serverDescriptorReadSchema`. The descriptor's `capabilities` list carries two kinds of entry:
 
-- **Services** an operator turned on: `mailbox`, `media`, `geocode`, `places` and
+- **Services** an operator turned on: `mailbox`, `media`, `appdata`, `geocode`, `places` and
   `places-proposals`. `serviceCapabilities` returns only these.
 - **Protocol markers** stating what this build accepts:
   - `game:<slug>`: the only games this server admits; none means it admits every game. A server
@@ -529,6 +531,26 @@ Several games can share a server, and the slug is how each finds its own content
   against a key you trust. `placedBy` is the account that placed the room as the server records
   it, so the field holds only on a server you trust. A `mintedBy` on the room or an item is a
   signature. A copy on another server carries the same signature, so trust the room's server too.
+
+### 5.7 Private saves
+
+A server that advertises `appdata` keeps private saves for your players, such as their collection or
+progress. The player's device encrypts each save and the recovery phrase opens it on a new phone. No
+operator can read one. `client.syncAppData` does the work:
+
+- The player picks up to 4 servers for your game, and each keeps a full copy.
+- The sync reads what every server holds and hands your game a save to `merge` when two devices
+  changed it apart. The result goes to every server.
+- A save that changes often should stay within `limits.hotBytes`, which is 128 KiB by default. Larger
+  saves have a lower write limit. The sync compresses for you.
+- Data that has to change together belongs in one save. A server keeps 4 saves for each game by
+  default.
+
+Your game writes the merge. Keep a time with anything that can be set back, and a mark for anything
+that can be removed. The [app data spec](spec/app-data.md) has the rules for merging (§7), for a game
+that links to an account in another app (§6) and for what app data doesn't protect (§8).
+
+Private saves are for data that only the player needs. Anything other players see belongs in a room.
 
 ## 6. Scouts
 
@@ -619,6 +641,7 @@ Scouts arrive in discovery's `scouts` list and as live `scout` and `scoutGone` m
   whatever another client signed. Refuse the whole item or keep it verbatim; never repair a signed
   field, or its signature stops verifying and every server will refuse it afterward.
 - **Your `match` projection**, consistent with `birth`.
+- **Your merge**, if you keep private saves (section 5.7).
 - **Your policies**: builders that produce the policy for each kind of room you place.
 - **Unlock transforms**, if you use `unlockTransform`. The server carries and validates them but
   never applies them. Your client applies them to the claimed items. The platform has no
