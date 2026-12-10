@@ -231,6 +231,45 @@ describe("serverRegistryReducer — media host", () => {
   });
 });
 
+describe("serverRegistryReducer — app data servers", () => {
+  const origins = ["http://a", "http://b", "http://c", "http://d", "http://e"];
+  const five = (): ServerRegistryState => ({ servers: origins.map(verified) });
+  const choose = (s: ServerRegistryState, list: readonly string[] | null) =>
+    serverRegistryReducer(s, { type: "setAppData", origins: list });
+
+  it("keeps the player's order, once each and at most four", () => {
+    expect(choose(five(), ["http://b", "http://a", "http://b"]).appDataOrigins).toEqual([
+      "http://b",
+      "http://a",
+    ]);
+    expect(choose(five(), origins).appDataOrigins).toEqual(origins.slice(0, 4));
+  });
+
+  it("tells off apart from never chosen", () => {
+    expect(choose(five(), []).appDataOrigins).toEqual([]);
+    expect("appDataOrigins" in choose(choose(five(), ["http://a"]), null)).toBe(false);
+  });
+
+  it("drops a removed server, and stays off rather than unchosen when the last one goes", () => {
+    const set = choose(five(), ["http://a", "http://b"]);
+    const one = serverRegistryReducer(set, { type: "remove", origin: "http://a" });
+    expect(one.appDataOrigins).toEqual(["http://b"]);
+    const none = serverRegistryReducer(one, { type: "remove", origin: "http://b" });
+    expect(none.appDataOrigins).toEqual([]);
+    expect(
+      "appDataOrigins" in serverRegistryReducer(five(), { type: "remove", origin: "http://a" }),
+    ).toBe(false);
+  });
+
+  it("follows a server that is saved again under its own name", () => {
+    const saved = choose({ servers: [entry()] }, ["http://a"]);
+    const renamed = { ...entry(), origin: "https://a.example" };
+    expect(serverRegistryReducer(saved, { type: "add", entry: renamed }).appDataOrigins).toEqual([
+      "https://a.example",
+    ]);
+  });
+});
+
 describe("serverRegistryReducer — scout relay (which servers scouts are reported to)", () => {
   const seed = (): ServerRegistryState => ({
     servers: [verified("http://a"), verified("http://b"), verified("http://c")],

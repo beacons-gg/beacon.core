@@ -138,6 +138,13 @@ export const profileDocSchema = z
     keyAgreement: didKeySchema.optional(), // §5.3
     /** Services the player advertises, such as their mailbox host. */
     services: z.array(serviceSchema).optional(),
+    /**
+     * The player's app data servers for each game, sealed for the account. Neither the games nor the
+     * servers can be read without the account root, so read it with `openProfileAppData`.
+     */
+    // Strings with no bound of their own: the profile's byte cap bounds them, and a bound here would
+    // make the whole profile unreadable the day a newer build seals a longer entry.
+    appData: z.record(z.string(), z.string()).optional(), // `doc/spec/app-data.md` §5
     /** When the profile was built. */
     updated: isoTimestampSchema,
     /** The account root's self-signature over the rest of the document. */

@@ -93,6 +93,25 @@ type unless the entry says otherwise.
 
 The wire shapes for uploads (`media.put`) are in `media.ts`.
 
+### `appData.ts`: private saves
+
+The shapes of the [app data spec](../../../doc/spec/app-data.md). `@beaconsgg/identity` makes and
+verifies the signed ones. Each schema `appDataXSchema` has its type `AppDataX`.
+
+| Export | What |
+| --- | --- |
+| `appDataHeaderSchema` / `AppDataHeader` | What a server holds under a save's name. The header is an `AppDataSaveHeader`, or an `AppDataDeletion` when `deleted` is `true`. |
+| `appDataSeenSchema` / `AppDataSeen` | The writes that went into a save, as pairs of an `AppDataInstall` and a number. |
+| `appDataReadersSchema` / `AppDataReaders` | The linked devices that can open one game's saves, signed by the account root. |
+| `appDataLinkSchema` and `appDataLinkGrantSchema` | A request to link a device and its answer. |
+| `appDataCheckParamsSchema` and its four siblings | The params of the five ops. Each names the server in `host`. |
+| `appDataUploadSchema` / `AppDataUpload` | The body of `POST /appdata`. `env` is the envelope and `data` is the encrypted save as base64. |
+| `appDataCheckResultSchema` and its siblings | The replies, each with a read twin. A signed document inside a reply is passed through unchecked. |
+| `appDataRefusalSchema` / `AppDataRefusal` | A refusal with its details. |
+| `appDataHeldSchema` / `AppDataHeld` | How a server describes a save. The description has the header, the tier and the times. |
+| `AppDataLimits` and `AppDataUse` | A server's limits, and a game's hint for a save. |
+| `APP_DATA_CAPABILITY` and the `MAX_APP_DATA_…` constants | The capability a server advertises and the fixed caps. |
+
 ### `item.ts`: the opaque signed item
 
 | Export                                       | What                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -248,7 +267,7 @@ marker. The doc comment of `markers.ts` gives the reasoning.
 
 | Export                                        | What                                                                                                                                                                                                                                                                                                                                                                        |
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ERROR_CODES`, `errorCodeSchema` / `ErrorCode` | The enum of rejections by outcome. The frozen baseline is `badsig`, `invalid`, `unknownRoom`, `expired`, `denied`, `gameNotAdmitted`, `phase`, `full`, `gone`, `empty`, `locked`, `rateLimited` and `stale`. The codes added after the baseline are `deviceRevoked`, `clockSkew`, `gameNotAccepted` and `notMember`. `gameNotAccepted` means the room doesn't open the op to the caller's game. `notMember` means the server takes writes from members only. `unknownRoute` counts as baseline too: the 404 of a route that doesn't exist or is turned off. The 404s `unknownPlace`, `unknownMedia`, `unknownProposal`, `unknownRun` and `noAbout` name what is missing and reach only a client that declares them. Any other client gets `unknownRoute`. |
+| `ERROR_CODES`, `errorCodeSchema` / `ErrorCode` | The enum of rejections by outcome. The frozen baseline is `badsig`, `invalid`, `unknownRoom`, `expired`, `denied`, `gameNotAdmitted`, `phase`, `full`, `gone`, `empty`, `locked`, `rateLimited` and `stale`. The codes added after the baseline are `deviceRevoked`, `clockSkew`, `gameNotAccepted` and `notMember`. `gameNotAccepted` means the room doesn't open the op to the caller's game. `notMember` means the server takes writes from members only. `unknownRoute` counts as baseline too: the 404 of a route that doesn't exist or is turned off. The 404s `unknownPlace`, `unknownMedia`, `unknownProposal`, `unknownRun` and `noAbout` name what is missing and reach only a client that declares them. Any other client gets `unknownRoute`. `unknownProfile`, `tooLarge` and `quotaExceeded` reach every client. |
 | `grantReceiptSchema` / `GrantReceipt`         | A `.strict()` optional proof of acquisition signed by the server. The receipt is **reserved**. No server issues one yet, so clients must not depend on receiving one.                                                                                                                                                                                                      |
 | `okResultSchema` / `OkResult`                 | `{ ok: true, version, result?, receipt? }`                                                                                                                                                                                                                                                                                                                                  |
 | `errorResultSchema` / `ErrorResult`           | `{ ok: false, error, message? }`                                                                                                                                                                                                                                                                                                                                            |

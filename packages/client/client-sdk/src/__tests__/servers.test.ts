@@ -20,6 +20,7 @@ import {
   serverHost,
   mailboxOrigin,
   mediaUrl,
+  selectAppDataServers,
   selectMediaHost,
   serverEntryFor,
   serverLabel,
@@ -493,6 +494,26 @@ describe("selectMediaHost", () => {
     expect(selectMediaHost({ ...servers, mediaOrigin: "http://m" })).toBe("http://m");
     expect(selectMediaHost({ ...servers, mediaOrigin: "http://p" })).toBeUndefined();
     expect(selectMediaHost(servers)).toBeUndefined();
+  });
+});
+
+describe("selectAppDataServers", () => {
+  const server = (origin: string, capabilities: string[], verified = true): ServerEntry => ({
+    origin,
+    descriptor: signedTestDescriptor([], capabilities),
+    verified,
+  });
+  const [x, y] = [server("http://x", ["appdata"]), server("http://y", ["appdata"])];
+  const unverified = server("http://u", ["appdata"], false);
+  const state = registryOf([x, y, server("http://p", []), unverified]);
+
+  it("gives every server the player picked, in order, also one that can't be used now", () => {
+    const appDataOrigins = ["http://y", "http://u", "http://gone", "http://x"];
+    const gone = { origin: "http://gone", descriptor: null, verified: false };
+    expect(selectAppDataServers({ ...state, appDataOrigins })).toEqual([y, unverified, gone, x]);
+    const changed = { ...state, appDataOrigins, identityChanged: ["http://y"] };
+    expect(selectAppDataServers(changed)[0]).toEqual({ ...y, keyRefused: true });
+    expect(selectAppDataServers(state)).toEqual([]);
   });
 });
 

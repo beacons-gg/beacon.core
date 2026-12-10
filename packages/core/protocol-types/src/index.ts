@@ -17,6 +17,7 @@ export * from "./newsMarkdown";
 export * from "./op";
 export * from "./mailbox";
 export * from "./media";
+export * from "./appData";
 export * from "./geocode";
 export * from "./places";
 export * from "./admin";

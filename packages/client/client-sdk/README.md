@@ -38,6 +38,7 @@ destructure them and export them again under its own names. The client covers th
 - the platform reads: `getDescriptor`, `discoverCells`, `resolveRoom`, geocoding and places;
 - the mailbox operations and the handshake envelope;
 - publishing, fetching and removing a profile;
+- private saves: `syncAppData`, `deleteAppData` and the rest of the next section;
 - `requestAccess` and `fetchAccess`, to ask to join a server at the `request` level and to read
   where the player stands;
 - `report` and `fetchMyReports`, to report something to a server's operator and to read the state
@@ -49,11 +50,67 @@ destructure them and export them again under its own names. The client covers th
 `scouts`, so a game always chooses whether scouts come back. `rooms: null` asks for rooms of every
 type.
 
+### Private saves
+
+`syncAppData` keeps a game's save for a player on up to 4 servers. The save is encrypted on the
+device, so no operator can read it. The method merges what other devices wrote and brings servers that
+missed a write up to date. The [app data spec](../../../doc/spec/app-data.md) has the format and the
+rules.
+
+```ts
+import { selectAppDataServers, serversWithCapability } from "@beaconsgg/client-sdk";
+
+// On first run: pick servers for the player. The player can change the list later.
+if (registry.appDataOrigins === undefined) {
+  const origins = serversWithCapability(registry, "appdata").map((s) => s.origin);
+  registry = serverRegistryReducer(registry, { type: "setAppData", origins: origins.slice(0, 2) });
+}
+
+const result = await client.syncAppData({
+  servers: selectAppDataServers(registry),
+  wallet,
+  name: "main",
+  local: saved.data, // null on a new phone
+  base: saved.base, // null until the first sync
+  store: AsyncStorage,
+  profile, // the newest profile your app holds
+  merge: ({ local, remote }) => mergeProgress(local, remote),
+});
+await store({ data: result.data, base: result.base }); // together, in one write
+```
+
+- Sync when the game opens, after a change worth keeping and when the player leaves. Nothing is
+  written when nothing changed.
+- `status` says how the sync ended. A server that failed is in `servers` with its reason and never
+  stops the others.
+- `merge` runs only when two devices changed the save apart. Return new data and throw for data your
+  game can't read. Removed entries need a mark of their own, since a union brings them back.
+- Pass `profile` when you have one. The sync learns from it which devices the player has revoked, so a
+  new phone doesn't have to take a server's word for that.
+- `writerRevoked` marks a save by a device the player has revoked, such as a lost phone. Check what such
+  a save says before you use it. When your game can't read one, the status is `unreadable` and nothing
+  is written. Ask the player to update the game first, and sync with `skipUnreadable: true` when they
+  choose to go on without that save.
+- A server's reply has its `limits`. By default a server keeps a save of up to 128 KiB hot, and a larger
+  one can be written less often. Put data that is large and rarely changes in a save of its own with
+  `use: "archive"`.
+- Publish a profile with `appData: { game, servers }` after the player picks servers, so a new phone
+  finds them. `listed` in the result is that list as the player's other devices last set it.
+- `deleteAppData` deletes one save everywhere, and the player's other devices follow.
+  `deleteAllAppData` deletes everything the account has on the servers you pass.
+- `approveAppDataLink` lets another game use this account with a device key of its own, and
+  `updateAppDataReaders` changes or ends that. A linked game holds a `LinkedWallet`, which every
+  method that signs takes.
+- A game that writes its own sync sends the single requests: `checkAppData`, `fetchAppData`,
+  `putAppData` and `putAppDataReaders`.
+
 ### Errors
 
 Every call except a best-effort one throws a fault and never returns it, so whatever such a call
 returns is the server's own answer. The best-effort calls are `fetchProfile`, `fetchBestProfile`,
-`pingServer` and `addServer`.
+`pingServer` and `addServer`. A call that talks to several servers is different too. `syncAppData`,
+`deleteAppData`, `deleteAllAppData`, `updateAppDataReaders` and `approveAppDataLink` put each server's
+fault in its report as `unreachable`.
 
 - A fault is any of these: a 5xx, a timeout, a lost connection or a reply the server did not send.
   `isFault(err)` is `true` for its error: a `ServerError`, `RequestTimeoutError` or `NetworkError`.
@@ -77,7 +134,8 @@ throws a refused query.
 try {
   await client.sendOpWithRetry(server, wallet, roomId, "take", params);
 } catch (err) {
-  if (isFault(err)) showOffline(); // retried already: try later or another server
+  if (isFault(err))
+    showOffline(); // retried already: try later or another server
   else if (isRefusal(err) && err.code === "writeLocked") showLocked(err.retryAfterSec);
   else throw err;
 }
@@ -160,7 +218,9 @@ no server and goes to the first verified one. The functions are `serversForCells
 `mediaUrl`. `resolveServerForId` and `mediaUrl` take `{ allowKeyRefused: true }` for a read-only
 use, such as showing a room the player already has. A caller with no player list passes
 `registryOf(entries)`, as a console with one server does. `approvedServers(state)` is for showing or
-counting servers and never for routing.
+counting servers and never for routing. `selectAppDataServers` returns every server the player picked
+for private saves, also one that can't be used now. The sync sends nothing to such a server and reports
+it, so a missing save never looks like no save.
 
 A host the list does not hold gets the same scheme rule as a typed address: `https`, and `http` for
 a local or private host.
@@ -172,10 +232,11 @@ questions asked of that list. The reducer covers these changes:
 
 - add, remove and reorder;
 - the designated hosts;
+- the servers that keep the game's private saves;
 - the servers that scouts are reported to.
 
-`null` means off in every setter. `setMailbox` and `setMedia` with `null` clear the host, and
-`setScoutRelay` with `null` reports scouts nowhere. While no list is set scouts go to every server,
+`setMailbox` and `setMedia` with `null` clear the host, and `setScoutRelay` with `null` reports scouts
+nowhere. `setAppData` with `[]` turns private saves off, and with `null` forgets the choice. While no list is set scouts go to every server,
 including servers added later. `resetScoutRelay` returns to that default.
 
 A saved server is pinned to the key it verified with. A refresh checks `serverIdentityChanged`

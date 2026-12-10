@@ -253,7 +253,7 @@ the release before a stable version follows ([`release-runbook.md`](release-runb
 
 Both sides of the window also share the conformance vectors that each side ships:
 
-- the signing vectors (`@beaconsgg/identity/conformance`);
+- the signing vectors and the app data vectors (`@beaconsgg/identity/conformance`);
 - the JSONLogic vectors (`CONFORMANCE_VECTORS` in `@beaconsgg/jsonlogic-profile`);
 - the containment vectors (`CONTAINMENT_VECTORS` in `@beaconsgg/geo`).
 

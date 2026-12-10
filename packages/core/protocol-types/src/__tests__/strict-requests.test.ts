@@ -21,6 +21,7 @@ const requestShapes: [string, z.ZodType][] = [
   ["opEnvelopeSchema", wire.opEnvelopeSchema],
   ["cellsSubscribeSchema", wire.cellsSubscribeSchema],
   ["mediaUploadSchema", wire.mediaUploadSchema],
+  ["appDataUploadSchema", wire.appDataUploadSchema],
 ];
 
 describe("a request shape refuses what it does not know, at every depth", () => {

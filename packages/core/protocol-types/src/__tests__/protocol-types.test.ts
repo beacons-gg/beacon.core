@@ -158,6 +158,13 @@ describe("serverForHost", () => {
   it("keeps http for a local or private host it does not know", () => {
     for (const host of ["localhost:3018", "pi.local", "127.0.0.1:3000", "10.0.0.2", "192.168.1.5"])
       expect(serverForHost(host, [])).toBe(`http://${host}`);
+    expect(serverForHost("172.20.0.2:3000", [])).toBe("http://172.20.0.2:3000");
+  });
+
+  it("uses https for a public name or address that only starts like a private one", () => {
+    const hosts = ["10.evil.example", "127.0.0.1.evil.example", "192.168.evil.example"];
+    for (const host of [...hosts, "172.16.evil.example:3000", "172.32.0.1", "10.0.0.2.3"])
+      expect(serverForHost(host, [])).toBe(`https://${host}`);
   });
 });
 
