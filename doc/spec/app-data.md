@@ -321,8 +321,9 @@ of all of them.
 An empty list means the player turned app data off for that game. An absent entry means nobody has
 chosen yet.
 
-`buildProfile` sets one game's entry and carries the others forward. An app built before this field
-existed carries all of them.
+`client.updateProfile` sets one game's entry on every server and keeps the rest of the profile
+([identity spec](identity.md) §6). `buildProfile` does the same for one document. An app built before
+this field existed carries all the entries.
 
 A new phone finds its saves this way:
 

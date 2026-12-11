@@ -310,6 +310,23 @@ is given, so this rule is the app's. A device that never saw another device's re
 publish the revoked key back at a higher version. A client must never authorize a revoked key again.
 A device that returns gets a fresh key.
 
+**`client.updateProfile` follows these rules for the app,** and an app that publishes by itself does
+the same:
+
+1. Read the copy of every server the player uses, and of every server that a copy's `appData` names. A
+   revoked device could otherwise still open the saves there.
+2. Rebuild the newest copy with the change. Of two copies with one version, take the one that another
+   device published. The app makes its own change again.
+3. Publish to each server that said what it holds. A server that didn't answer may hold a revocation
+   that nobody has read.
+4. Start again when a server answers `stale`. Don't raise the version for a server that doesn't show the
+   newer one it claims. The server may hold the record of a removal (§6.3).
+5. Publish again later to each server that missed the profile.
+
+Two devices can still publish at the same moment, and the later one can then replace the earlier one's
+name or device list. A server therefore keeps each revocation by itself. A device that a profile revoked
+on a server stays refused there, also when a later profile leaves the device out.
+
 **A profile is capped at 64 KiB.** `MAX_PROFILE_BYTES` (65536) counts the UTF-8 bytes of the
 document's canonical JSON with `proof` included. Every writer and server therefore measures the same
 number. The cap holds hundreds of devices or about a thousand revocations. `buildProfile` throws

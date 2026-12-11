@@ -2,6 +2,17 @@
 
 The release notes on each GitHub Release list the pull requests in it. This file adds what a consumer has to do: the migration for a major, each deprecation with its replacement, and any other release that asks a consumer to act (`doc/core-compatibility.md` §9).
 
+## 1.10.0
+
+Release 1.10.0 adds `client.updateProfile` (`doc/spec/identity.md` §6). Nothing is deprecated.
+
+- A game: call `client.updateProfile` to change a name, an avatar, a device list or the app data
+  servers. A game that builds and publishes the whole profile itself can drop that code. Check such
+  code when you keep it: `buildProfile` takes `devices`, `revoked`, `avatar`, `handles` and `services`
+  only from what you pass, and a profile without `revoked` can let a revoked device back in.
+- A server: keep each device that an accepted profile revoked, also when a later profile leaves it out.
+- A client double typed as `BeaconClient`: add `updateProfile`.
+
 ## 1.9.0
 
 Release 1.9.0 adds private saves (`doc/spec/app-data.md`). Nothing is deprecated.

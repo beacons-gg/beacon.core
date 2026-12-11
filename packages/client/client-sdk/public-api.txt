@@ -38,6 +38,9 @@
 . type NewsRead
 . type PassphraseVault
 . type PlaceResult
+. type ProfileServerReport
+. type ProfileUpdate
+. type ProfileUpdateResult
 . type ProfileWriteResult
 . type ProposeResult
 . type ReportReply

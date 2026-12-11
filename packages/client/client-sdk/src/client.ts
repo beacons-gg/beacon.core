@@ -74,6 +74,7 @@ import { ulid } from "ulid";
 import { appDataCalls, type AppDataCallOptions, type AppDataPutInput } from "./appData";
 import { appDataSync } from "./appDataSync";
 import { toBase64 } from "./base64";
+import { profileUpdate } from "./profileUpdate";
 import { ID_HOST_RE, normalizeServerUrl, type ServerEntry } from "./servers";
 import {
   answerOrAbsent,
@@ -941,6 +942,25 @@ export function createClient(config: ClientConfig = {}) {
     );
   }
 
+  /**
+   * The read behind {@link updateProfile}, which must not write over a copy it couldn't see: only the
+   * server's own `unknownProfile` means that there is none.
+   */
+  async function readProfile(server: string, did: DidKey): Promise<ProfileDoc | null> {
+    const res = await request(`${trimUrl(server)}/profiles/${encodeURIComponent(did)}`);
+    return answerOrAbsent(res, "unknownProfile", (body) =>
+      conformsTo(profileDocReadSchema, body) ? body : undefined,
+    );
+  }
+
+  const updateProfile = profileUpdate({
+    // Bounded to the end of the reply: an update waits for every server.
+    readProfile: (server, did) => inTime(server, timeoutMs, () => readProfile(server, did)),
+    publishProfile: (server, profile) =>
+      inTime(server, timeoutMs, () => publishProfile(server, profile)),
+    now,
+  });
+
   // `doc/spec/identity.md` §10.3. The engine checks the block, then revocation, before it loads the
   // room, so a signed `list` on a room that does not exist answers `denied` for a blocked account,
   // `deviceRevoked` for a revoked device and `unknownRoom` for a valid one, with no side effects. The
@@ -1429,9 +1449,35 @@ export function createClient(config: ClientConfig = {}) {
      */
     buildMailboxSubscribe,
     /**
+     * Change the player's profile and publish it on every server: the name, the avatar, the devices,
+     * the services or the app data servers (`doc/spec/identity.md` §6).
+     *
+     * A profile is signed whole, and the newest version replaces the one before. The method reads
+     * every server's copy first and starts from the newest one, so a change by another device or
+     * another game stays. It keeps each revocation that any copy has, drops devices whose authorization
+     * has expired, and starts again when another device publishes at the same moment. The profile also
+     * goes to the servers that keep the player's saves for other games.
+     *
+     * @example
+     * ```ts
+     * const { status, profile, missed } = await client.updateProfile({
+     *   wallet,
+     *   origins: registry.servers.map((s) => s.origin),
+     *   profile: saved.profile, // the newest one your app holds
+     *   revokeDevices: [lostPhone],
+     * });
+     * await store({ profile, missed }); // on `partial`, go on later with the servers in `missed`
+     * ```
+     *
+     * @returns How the change came out on each server. A server that fails never stops the others.
+     * @throws `ProfileTooLargeError` from `@beaconsgg/identity` when the profile is over 64 KiB.
+     */
+    updateProfile,
+    /**
      * Publish the player's signed profile to `server` with `POST /profiles`.
      *
-     * Build and sign the profile with `buildProfile` from `@beaconsgg/identity`.
+     * Use {@link updateProfile} to change a profile. This method sends one that you built yourself with
+     * `buildProfile` from `@beaconsgg/identity`.
      *
      * @returns `{ ok: true }`, or `{ ok: false, error }` with the server's refusal code, such as
      * `stale` (409) when the server holds the same or a newer version. A server that can remove

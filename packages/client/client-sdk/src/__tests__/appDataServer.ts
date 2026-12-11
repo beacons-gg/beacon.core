@@ -86,7 +86,7 @@ export class FakeServer {
   async handle(path: string, body: string | undefined): Promise<WireResponse> {
     if (path.startsWith("/profiles/")) {
       const profile = this.profiles.get(decodeURIComponent(path.slice("/profiles/".length)));
-      return profile ? reply(profile) : refuse(404, "unknownRoute");
+      return profile ? reply(profile) : refuse(404, "unknownProfile");
     }
     const sent = JSON.parse(body ?? "null") as unknown;
     if (path === "/profiles") return this.publish(sent as ProfileDoc);
