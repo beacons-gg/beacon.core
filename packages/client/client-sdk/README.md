@@ -37,7 +37,7 @@ destructure them and export them again under its own names. The client covers th
   `cancelScout`, `putMedia` and `proposePlace` (`sendOpWithRetry` retries with the same nonce);
 - the platform reads: `getDescriptor`, `discoverCells`, `resolveRoom`, geocoding and places;
 - the mailbox operations and the handshake envelope;
-- publishing, fetching and removing a profile;
+- changing, fetching and removing a profile (see [The player's profile](#the-players-profile));
 - private saves: `syncAppData`, `deleteAppData` and the rest of the next section;
 - `requestAccess` and `fetchAccess`, to ask to join a server at the `request` level and to read
   where the player stands;
@@ -49,6 +49,36 @@ destructure them and export them again under its own names. The client covers th
 `discoverCells(server, cells, { rooms, scouts, games })` takes the room types and a required
 `scouts`, so a game always chooses whether scouts come back. `rooms: null` asks for rooms of every
 type.
+
+### The player's profile
+
+`updateProfile` changes a profile and publishes it on every server. You pass the name, the avatar, the
+devices, the services or the app data servers that change. A profile is signed whole, so a rebuild that
+forgets a field removes it. The method starts from the newest copy on any server and keeps the rest.
+
+```ts
+const { status, profile, missed } = await client.updateProfile({
+  wallet,
+  origins: [...registry.servers.map((s) => s.origin), ...saved.missed],
+  profile: saved.profile, // the newest one your app holds
+  revokeDevices: [lostPhone],
+});
+await store({ profile, missed });
+```
+
+- `published` means that every server took the profile. On `partial` at least one did. Call the method
+  again later without the change, with the stored `profile` and with `missed` among the `origins`. On
+  `failed` no server took it, so make the same change again.
+- A revocation in any copy stays. `addDevices` can't bring a revoked device back.
+- The profile also goes to the servers that keep the player's saves, for every game. A revoked device
+  can open the saves on a server that missed the profile.
+- A server that fails never stops the others. The reason is in `servers`. A server that doesn't say
+  what it holds gets nothing, since that can be a newer profile.
+- Leave out a server that the player removed their profile from, because a later version brings the
+  profile back. To bring it back at once, pass the removal's version as `above`.
+
+`publishProfile` sends a profile that you built yourself with `buildProfile`. The
+[identity spec](../../../doc/spec/identity.md) §6 has the rules that such an app follows.
 
 ### Private saves
 
@@ -94,7 +124,7 @@ await store({ data: result.data, base: result.base }); // together, in one write
 - A server's reply has its `limits`. By default a server keeps a save of up to 128 KiB hot, and a larger
   one can be written less often. Put data that is large and rarely changes in a save of its own with
   `use: "archive"`.
-- Publish a profile with `appData: { game, servers }` after the player picks servers, so a new phone
+- Call `updateProfile` with `appData: { game, servers }` after the player picks servers, so a new phone
   finds them. `listed` in the result is that list as the player's other devices last set it.
 - `deleteAppData` deletes one save everywhere, and the player's other devices follow.
   `deleteAllAppData` deletes everything the account has on the servers you pass.
@@ -108,9 +138,9 @@ await store({ data: result.data, base: result.base }); // together, in one write
 
 Every call except a best-effort one throws a fault and never returns it, so whatever such a call
 returns is the server's own answer. The best-effort calls are `fetchProfile`, `fetchBestProfile`,
-`pingServer` and `addServer`. A call that talks to several servers is different too. `syncAppData`,
-`deleteAppData`, `deleteAllAppData`, `updateAppDataReaders` and `approveAppDataLink` put each server's
-fault in its report as `unreachable`.
+`pingServer` and `addServer`. A call that talks to several servers is different too. `updateProfile`,
+`syncAppData`, `deleteAppData`, `deleteAllAppData`, `updateAppDataReaders` and `approveAppDataLink` put
+each server's fault in its report as `unreachable`.
 
 - A fault is any of these: a 5xx, a timeout, a lost connection or a reply the server did not send.
   `isFault(err)` is `true` for its error: a `ServerError`, `RequestTimeoutError` or `NetworkError`.
@@ -119,7 +149,7 @@ fault in its report as `unreachable`.
   has a place for one: `ok: false` in a result that has `ok`, the probe's `unknown` or `null` from a
   read for something that is not there. Every other call throws the refusal as an `ApiError` with
   the `code`, and `isRefusal(err)` is `true`.
-- A locked server's `writeLocked` is the one refusal every call throws. The `ApiError` carries
+- A locked server's `writeLocked` is the one refusal that every call to one server throws. The `ApiError` carries
   `retryAfterSec` from the reply's `Retry-After`.
 
 A 404 says something is absent only when its body is the server's refusal, such as `unknownRoom`. A

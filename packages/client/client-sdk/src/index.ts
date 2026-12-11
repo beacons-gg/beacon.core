@@ -65,6 +65,7 @@ export type {
   AppDataSyncResult,
   AppDataSyncStatus,
 } from "./appDataSync";
+export type { ProfileServerReport, ProfileUpdate, ProfileUpdateResult } from "./profileUpdate";
 
 // ── live: the read-only sockets (opened through the client) and the pure delta rules ──
 export {
