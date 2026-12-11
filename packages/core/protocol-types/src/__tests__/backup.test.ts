@@ -96,6 +96,13 @@ describe("the manifest", () => {
     expect(backupManifestSchema.safeParse(manifest).success).toBe(true);
   });
 
+  it("counts the cold saves it carries as files, and is valid without the count", () => {
+    const appData = { count: 2, bytes: 300_000, missing: 1 };
+    expect(backupManifestSchema.safeParse({ ...manifest, appData }).success).toBe(true);
+    const short = { ...manifest, appData: { count: 2, bytes: 300_000 } };
+    expect(backupManifestSchema.safeParse(short).success).toBe(false);
+  });
+
   it("reads a later format, so a server can refuse it in words", () => {
     const later = { ...manifest, format: 2 };
     expect(backupManifestReadSchema.safeParse(later).success).toBe(true);

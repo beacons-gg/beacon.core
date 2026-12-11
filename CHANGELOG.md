@@ -19,6 +19,9 @@ Release 1.9.0 adds private saves (`doc/spec/app-data.md`). Nothing is deprecated
   `verifyAppDataHeader` and compare `ifHash` with `appDataRecordHash`. Store a reader list only when
   `appDataReadersReplace` is `true` for it and the one you hold. `unknownProfile`, `tooLarge` and
   `quotaExceeded` are now in `ERROR_CODES` with no fallback, since servers already send them.
+- An operator console: `admin.status` can count saves in `appDataSaves`, `appDataHotBytes`,
+  `appDataColdBytes` and `appDataHotLimitBytes`. A backup's manifest can have an `appData` section.
+  Both are optional, since an older server sends neither.
 - A server or a game that signs documents of its own: a profile, a profile removal, a descriptor and a
   news feed no longer verify with a top-level `minter` field. Beacon's own builders never write one.
   The rule keeps an item's signature from passing for such a document.

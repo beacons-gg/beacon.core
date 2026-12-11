@@ -226,6 +226,9 @@ makes a large save hot.
 }
 ```
 
+`nextWriteAt` is for the tier the save is in now. A cold save that a game trims to the hot size can
+often be written sooner, since the hot limit then applies.
+
 Each of these replies also carries `limits`. Read the numbers from there, since they can change with a
 release or a setting:
 
@@ -241,22 +244,22 @@ last deletion of everything (§4.4). Nothing in a reply is trusted until the cli
 
 ### 4.3 Refusals
 
-| Status | Code              | When                                                                                                                                                            |
-| ------ | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | `invalid`         | Bad shape, another host, or a header or body that doesn't verify                                                                                                |
-| `400`  | `clockSkew`       | `issuedAt` is more than 5 minutes off                                                                                                                           |
-| `401`  | `badsig`          | The envelope doesn't verify                                                                                                                                     |
-| `403`  | `deviceRevoked`   | The device is revoked on this server                                                                                                                            |
-| `403`  | `denied`          | A `put` from a blocked account                                                                                                                                  |
-| `403`  | `notMember`       | A `put` from an account that isn't a member                                                                                                                     |
-| `403`  | `gameNotAdmitted` | A `put` for a game the server doesn't admit, or any op without a game                                                                                           |
-| `404`  | `unknownProfile`  | A `put` or `readers` from an account with no profile here. Has `removed: true` after the player removed the profile.                                            |
-| `404`  | `unknownRoute`    | The server keeps no app data                                                                                                                                    |
-| `409`  | `stale`           | `ifHash` names another record. Carries what the server holds in `save` or `deletedAll`. For a reader list, `readers` carries the list that wins over it (§6.1). |
-| `409`  | `replayed`        | A `check` or `fetch` with a nonce that was used before                                                                                                          |
-| `413`  | `tooLarge`        | The body is over the limit, which is in `limit`                                                                                                                 |
-| `413`  | `quotaExceeded`   | The account's total, its number of saves or the server's storage is used up                                                                                     |
-| `429`  | `rateLimited`     | The write limit. Has `retryAfter` in seconds. For a cold save `overHotBytes` says how far the save is over the hot limit.                                       |
+| Status | Code              | When                                                                                                                                                                    |
+| ------ | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid`         | Bad shape, another host, or a header or body that doesn't verify                                                                                                        |
+| `400`  | `clockSkew`       | `issuedAt` is more than 5 minutes off                                                                                                                                   |
+| `401`  | `badsig`          | The envelope doesn't verify                                                                                                                                             |
+| `403`  | `deviceRevoked`   | The device is revoked on this server                                                                                                                                    |
+| `403`  | `denied`          | A `put` or `readers` from a blocked account                                                                                                                             |
+| `403`  | `notMember`       | A `put` or `readers` from an account that isn't a member                                                                                                                |
+| `403`  | `gameNotAdmitted` | A `put` or `readers` for a game the server doesn't admit, or any op without a game                                                                                      |
+| `404`  | `unknownProfile`  | A `put` or `readers` from an account with no profile here. Has `removed: true` after the player removed the profile.                                                    |
+| `404`  | `unknownRoute`    | The server keeps no app data                                                                                                                                            |
+| `409`  | `stale`           | `ifHash` names another record. Carries what the server holds in `save` or `deletedAll`. For a reader list, `readers` carries the list that wins over it (§6.1).         |
+| `409`  | `replayed`        | A `check` or `fetch` with a nonce that was used before                                                                                                                  |
+| `413`  | `tooLarge`        | The body is over the limit, which is in `limit`                                                                                                                         |
+| `413`  | `quotaExceeded`   | The account has no room left for bytes, saves or reader lists. Also when the server's storage is full.                                                                  |
+| `429`  | `rateLimited`     | The write limit, or too many new accounts from one IP address. Has `retryAfter` in seconds. For a cold save `overHotBytes` says how far the save is over the hot limit. |
 
 A server sends `unknownProfile`, `tooLarge` and `quotaExceeded` to every client as they are. The
 mailbox, media and profile routes always have.
@@ -269,6 +272,10 @@ for an account that is blocked or is no longer a member. A revoked device gets n
 **One save** is deleted with a `put` of a deletion. The deletion has a version and a `seen`, as a save
 does. A sync therefore brings it to a server that missed it, and the player's other devices learn that
 the save is gone.
+
+A server can limit how many of these records it keeps for one account and drops the oldest first. A
+device that missed a dropped deletion can bring the save back. A game that uses the same few names
+again never reaches such a limit.
 
 **Everything** is deleted with `appdata.delete`. The server drops every save of the account and keeps
 the signed envelope as `deletedAll`. The record stands for every save name that has no record of its
