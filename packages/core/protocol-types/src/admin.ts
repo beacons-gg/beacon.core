@@ -62,8 +62,8 @@ export const adminStatusCountsSchema = z
     /** Total size of the stored media, in bytes. */
     mediaBytes: z.number().int().nonnegative(),
     /**
-     * The most media the server will hold, in bytes, across every uploader and import. Absent when
-     * there is no limit. Whoever hosts the server sets it; no admin op changes it.
+     * The most media and cold app data the server will hold together, in bytes. Absent when there is
+     * no limit. Whoever hosts the server sets it; no admin op changes it.
      */
     mediaLimitBytes: z.number().int().nonnegative().optional(),
     /** Media objects no admin has reviewed yet: the review-queue to-do count. */
@@ -78,6 +78,20 @@ export const adminStatusCountsSchema = z
      * old to take reports.
      */
     reportsOpen: z.number().int().nonnegative().optional(),
+    /**
+     * Private saves the server holds for players (`doc/spec/app-data.md`), records of deletions left
+     * out. Absent, with the three fields below, from a server too old to keep app data.
+     */
+    appDataSaves: z.number().int().nonnegative().optional(),
+    /** Total size of the hot saves, in bytes. */
+    appDataHotBytes: z.number().int().nonnegative().optional(),
+    /** Total size of the cold saves, in bytes. They count toward `mediaLimitBytes`. */
+    appDataColdBytes: z.number().int().nonnegative().optional(),
+    /**
+     * The most hot saves the server will hold, in bytes. Absent when there is no limit. Whoever hosts
+     * the server sets it; no admin op changes it.
+     */
+    appDataHotLimitBytes: z.number().int().nonnegative().optional(),
   })
   .strict();
 /**

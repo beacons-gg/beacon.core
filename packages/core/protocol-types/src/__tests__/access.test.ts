@@ -73,6 +73,8 @@ describe("access", () => {
     };
     expect(adminStatusCountsSchema.safeParse(counts).success).toBe(true);
     expect(adminStatusCountsSchema.safeParse({ ...counts, accessPending: 2 }).success).toBe(true);
+    const appData = { appDataSaves: 3, appDataHotBytes: 2048, appDataColdBytes: 0 };
+    expect(adminStatusCountsSchema.safeParse({ ...counts, ...appData }).success).toBe(true);
   });
 
   it("notMember reaches only a client that declares it, and is denied to any other", () => {

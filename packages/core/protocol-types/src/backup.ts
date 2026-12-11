@@ -124,7 +124,10 @@ export const backupRunStatsSchema = z
     mediaMissing: countSchema,
   })
   .strict();
-/** How far a backup or restore run has got: tables and rows, and media objects and bytes. */
+/**
+ * How far a backup or restore run has got: tables and rows, and files and their bytes. The `media`
+ * counters count every file the run copies, which is media and the bodies of cold saves.
+ */
 export type BackupRunStats = z.infer<typeof backupRunStatsSchema>;
 
 /**
@@ -214,6 +217,19 @@ export const backupManifestSchema = z
         missing: countSchema,
       })
       .strict(),
+    /**
+     * The cold saves of `doc/spec/app-data.md` whose bodies the backup carries as files of their own.
+     * Every other save is in `tables`. Absent from a server too old to keep app data.
+     */
+    appData: z
+      .object({
+        count: countSchema,
+        bytes: countSchema,
+        /** Of `count`: saves whose file was already missing or corrupt on the server backed up. */
+        missing: countSchema,
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 /**
