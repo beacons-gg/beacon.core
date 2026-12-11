@@ -162,6 +162,7 @@ carries the root-signed authorization for that device inline:
   "issuedAt": "2026-11-11T09:30:00Z",
   "game": "example-game", // the declaring game's slug, absent on an operator console's envelope
   "room": "01J…@beacon.example", // absent on a request that targets no room
+  "host": "beacon.example", // the server a request without a room is for (§5.4)
   "params": {},
   "sig": "<device signature over the envelope without sig>",
 }
@@ -220,8 +221,9 @@ The shared gate takes each request through these steps:
 1. The op name matches the route.
 2. `verifyOp` passes.
 3. `issuedAt` is within five minutes of the server clock. Otherwise `400` `clockSkew`.
-4. The actor isn't blocked. Otherwise `403` `denied`.
-5. The device isn't revoked. Otherwise `403` `deviceRevoked`.
+4. A `host` in the envelope is the server's own name (§5.4). Otherwise `400` `invalid`.
+5. The actor isn't blocked. Otherwise `403` `denied`.
+6. The device isn't revoked. Otherwise `403` `deviceRevoked`.
 
 `clockSkew` and `deviceRevoked` came after the first error codes. The server sends either one only to
 a client that declares `code:clockSkew` or `code:deviceRevoked` in the `beacon-understands` request
@@ -242,6 +244,31 @@ same status: `invalid` in place of `clockSkew` and `denied` in place of `deviceR
 Verification uses the ZIP215 rules that `@noble/ed25519` defaults to. A signature is therefore not
 a unique id for a key and message pair. Beacon keys idempotency on the op's ULID `nonce` and never on
 `sig`.
+
+### 5.4 The server a request is for
+
+A signed request is for one server. A room op names the server in its `room`, whose id ends in the
+server's host. Every other op names the server in the envelope's `host`, as the descriptor's `host`
+has it. A server refuses an envelope with another `host` as `400` `invalid`, and the comparison
+ignores case.
+
+- **The field came in core 1.11.0.** A server that takes it lists `envelope:host` in its
+  `capabilities` (`takesEnvelopeHost`). A server from before the field refuses an envelope that has
+  one, so a client signs `host` only for a server with the marker.
+- **An envelope without `host` is still valid.** A client from before the field sends none. An
+  operator can set a server to refuse one, as `400` `invalid`.
+- **A client signs a `host` only when that is the address it calls** (`signingHost`). A server can
+  write any name into its descriptor. Two local addresses may differ, since a phone reaches a
+  development server by an address the server doesn't know. `localhost`, a name under `.local` and a
+  whole private IPv4 address are local. A name such as `10.example.com` only looks like one.
+- **The private saves came before the field.** An `appdata.*` op has `host` in its params instead
+  ([app data](app-data.md) §4).
+
+- **A server's answer can change.** A client that remembers it reads the descriptor again when the
+  server refuses a request as `invalid`.
+
+The client SDK does all of this for the calls it sends. Use `client.signFor(server, wallet, intent)`
+for a request you send yourself.
 
 ## 6. Profiles and privacy tiers
 
@@ -378,7 +405,7 @@ signs:
   "type": "profileRemoval",
   "id": "did:key:ROOT", // the account
   "version": 8, // passes the version the server holds
-  "host": "beacon.example", // the server the removal is for, from its descriptor
+  "host": "beacon.example", // the server the removal is for
   "proof": { "type": "Ed25519", "key": "did:key:ROOT", "sig": "…" },
 }
 ```
@@ -387,7 +414,9 @@ signs:
 hold:
 
 - **A removal names one server.** A server refuses a removal whose `host` isn't its own, so a
-  removal sent to one server can't be replayed to another. The comparison ignores case.
+  removal sent to one server can't be replayed to another. The comparison ignores case. A client
+  takes `host` from `signingHost`, which applies the rule of §5.4. `client.removeProfile` sends a
+  removal only to the server it names.
 - **A removal has no fields beyond these five.** Nobody stores or serves a removal, so a server
   refuses a field it doesn't know. A server also refuses a removal over 4 KiB of canonical JSON
   (`MAX_PROFILE_REMOVAL_BYTES`) as `413` `tooLarge`.

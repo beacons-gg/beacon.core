@@ -190,6 +190,12 @@ export const globalIdSchema = z.string().regex(GLOBAL_ID_RE, "expected `unique@h
  */
 export type GlobalId = z.infer<typeof globalIdSchema>;
 
+/**
+ * Validates the name of a server as its descriptor's `host` has it, `host[:port]`: 1 to 261
+ * characters, which fits a DNS name of 253 and a port.
+ */
+export const hostSchema = z.string().min(1).max(261);
+
 /** Validates a paging cursor: an opaque string of at least one character. */
 export const cursorSchema = z.string().min(1);
 /**

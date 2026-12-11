@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { canonicalJson } from "./jcs";
 import { readVariant } from "./read";
-import { didKeySchema, isoTimestampSchema, signatureSchema } from "./primitives";
+import { didKeySchema, hostSchema, isoTimestampSchema, signatureSchema } from "./primitives";
 
 /**
  * Validates a {@link DeviceAuthorization}: the five fields and no others.
@@ -185,8 +185,8 @@ export const profileRemovalSchema = z
      * so the server's high-water mark becomes this version.
      */
     version: z.number().int().nonnegative(),
-    /** The `host` of the server the removal is for, from the server's descriptor. */
-    host: z.string().min(1).max(261), // a DNS name of up to 253 characters and a port
+    /** The `host` of the server the removal is for, as the client SDK's `signingHost` gives it. */
+    host: hostSchema,
     /** The account root's self-signature over the rest of the document. */
     proof: proofSchema,
   })

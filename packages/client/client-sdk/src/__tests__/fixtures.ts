@@ -99,7 +99,7 @@ export function otherSignedDescriptor(coverage: string[]): ServerDescriptor {
 }
 
 /** A really-signed descriptor whose `host` is whatever the test needs, by the usual server account. */
-export function signDescriptorFor(host: string): ServerDescriptor {
+export function signDescriptorFor(host: string, capabilities?: string[]): ServerDescriptor {
   return signDescriptor(serverAccount, {
     host,
     key: serverAccount.did,
@@ -108,5 +108,6 @@ export function signDescriptorFor(host: string): ServerDescriptor {
     startedAt: new Date().toISOString(),
     accessLevel: "open",
     updated: new Date().toISOString(),
+    ...(capabilities ? { capabilities } : {}),
   });
 }

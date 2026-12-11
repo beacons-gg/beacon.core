@@ -52,6 +52,7 @@
 . type ServerEntry
 . type ServerRegistryAction
 . type ServerRegistryState
+. type SignIntent
 . type VaultConfig
 . type VaultCrypto
 . type VerifyServerOptions
@@ -118,5 +119,6 @@
 . value serversForCells
 . value serversForCellsWithCapability
 . value serversWithCapability
+. value signingHost
 . value toggleScoutRelay
 . value trimUrl

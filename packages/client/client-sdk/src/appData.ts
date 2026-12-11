@@ -12,7 +12,6 @@ import {
   appDataReadersResultReadSchema,
   appDataRefusalReadSchema,
   MAX_APP_DATA_BYTES,
-  originForHost,
   type AppDataCheckResult,
   type AppDataDeleteResult,
   type AppDataFetchResult,
@@ -26,7 +25,7 @@ import {
   type GameSlug,
   type OpEnvelope,
 } from "@beaconsgg/protocol-types";
-import { mailboxEndpoint, type ServerEntry } from "./servers";
+import { signingHost, type ServerEntry } from "./servers";
 import {
   inTime,
   jsonOrThrow,
@@ -97,23 +96,6 @@ export interface AppDataTransport {
   timeoutMs: number | null;
 }
 
-/**
- * The `host` to sign into an op for `entry`, or `null` when there is none to trust.
- *
- * The host is what keeps one server from sending an op on to another. A server that gave another
- * server's name as its own would get ops it can replay there, so the name must be the address the
- * client really calls. Two local addresses may differ: a phone reaches a development server by an
- * address the server doesn't know. A server refused for a changed key has no name to trust.
- */
-export function appDataHost(entry: ServerEntry): string | null {
-  const host = entry.verified && !entry.keyRefused ? entry.descriptor?.host : undefined;
-  if (host === undefined) return null;
-  const address = mailboxEndpoint(entry.origin);
-  if (address.toLowerCase() === host.toLowerCase()) return host;
-  const local = (authority: string) => originForHost(authority).startsWith("http://");
-  return local(address) && local(host) ? host : null;
-}
-
 /** The length of `bytes` bytes as base64. */
 const base64Length = (bytes: number): number => Math.ceil(bytes / 3) * 4;
 
@@ -140,7 +122,7 @@ export function appDataCalls(transport: AppDataTransport) {
     { upload, bytes = 0 }: { upload?: { data: string | undefined }; bytes?: number } = {},
   ): Promise<T | AppDataRefusal> {
     const game = gameOf(options);
-    const host = appDataHost(server);
+    const host = signingHost(server);
     if (host === null) {
       throw new TypeError(
         `${server.origin} is not verified under its own name, so nothing can be signed for it`,

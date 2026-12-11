@@ -23,11 +23,12 @@ import {
   selectAppDataServers,
   selectMediaHost,
   serverEntryFor,
+  signingHost,
   serverLabel,
   type ServerEntry,
 } from "../servers";
 import { emptyRegistry, registryOf, serverRegistryReducer } from "../registry";
-import { signedTestDescriptor } from "./fixtures";
+import { signDescriptorFor, signedTestDescriptor } from "./fixtures";
 
 describe("capability advertisement", () => {
   const entry = (verified: boolean, capabilities?: string[]): ServerEntry => ({
@@ -657,5 +658,42 @@ describe("registryOf", () => {
     expect(selectCoveringServer(state, { lat: 0, lng: 0 })).toBe("http://one");
     expect(resolveServerForId("r@one", state)).toBe("http://one");
     expect(selectMailboxHost(state)).toBeUndefined(); // no choice made
+  });
+});
+
+describe("signingHost", () => {
+  const at = (origin: string, host: string, verified = true): ServerEntry => ({
+    origin,
+    descriptor: signDescriptorFor(host),
+    verified,
+  });
+
+  it("is the server's own name, only when that is the address it is called at", () => {
+    expect(signingHost(at("https://a.example", "a.example"))).toBe("a.example");
+    expect(signingHost(at("https://A.example/", "a.example"))).toBe("a.example");
+    expect(signingHost(at("https://a.example:8443", "a.example:8443"))).toBe("a.example:8443");
+    expect(signingHost(at("https://a.example:443", "a.example"))).toBe("a.example");
+    expect(signingHost(at("http://a.example:443", "a.example"))).toBeNull();
+    expect(signingHost(at("https://evil.example", "a.example"))).toBeNull();
+    expect(signingHost(at("https://a.example", "a.example", false))).toBeNull();
+    expect(
+      signingHost({ origin: "https://a.example", descriptor: null, verified: true }),
+    ).toBeNull();
+    const changed = { ...at("https://a.example", "a.example"), keyRefused: true as const };
+    expect(signingHost(changed)).toBeNull();
+  });
+
+  it("takes a development server at its word", () => {
+    expect(signingHost(at("http://192.168.1.5:3001", "localhost:3001"))).toBe("localhost:3001");
+  });
+
+  it("believes neither a local server nor a local-looking name about a public one", () => {
+    expect(signingHost(at("http://192.168.1.5:3001", "a.example"))).toBeNull();
+    expect(signingHost(at("https://a.example", "localhost:3001"))).toBeNull();
+    expect(signingHost(at("http://localhost:1@a.example", "localhost:3001"))).toBeNull();
+    for (const host of ["10.evil.example", "127.evil.example", "192.168.evil.example"]) {
+      expect(signingHost(at(`http://${host}`, "a.example"))).toBeNull();
+      expect(signingHost(at(`http://${host}`, "localhost:3001"))).toBeNull();
+    }
   });
 });

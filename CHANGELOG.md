@@ -2,6 +2,30 @@
 
 The release notes on each GitHub Release list the pull requests in it. This file adds what a consumer has to do: the migration for a major, each deprecation with its replacement, and any other release that asks a consumer to act (`doc/core-compatibility.md` §9).
 
+## 1.11.0
+
+Release 1.11.0 lets a signed request name the server it is for (`doc/spec/identity.md` §5.4). Only
+that server then takes the request.
+
+- A game or a tool on the client SDK: update the SDK, and the client names the server in every request
+  for a server that takes it. The first signed call to a server now reads `/server/descriptor` before,
+  unless `addServer` or `verifyServer` just did. A test that counts or orders requests has to allow for
+  that.
+- A game with mail: pass the wallet to `client.subscribeMailbox` in place of
+  `() => client.buildMailboxSubscribe(wallet)`. `buildMailboxSubscribe` is deprecated, since it can't
+  name the server, and leaves in 3.0.0 at the earliest.
+- A game that removes profiles: take `host` for `buildProfileRemoval` from the new `signingHost(entry)`,
+  and skip the server when that is `null`. `client.removeProfile` now answers `invalid` without sending
+  for a removal that names another server than the one you call, as that server would. That includes
+  a server you reach by another address than its own name. Call the server by its own name instead.
+- Anyone who calls `client.sign` for a request without a room: call `client.signFor(server, wallet,
+intent)` instead.
+- A server: refuse an envelope whose `host` isn't your own name as `400` `invalid`, then list
+  `envelope:host` (`ENVELOPE_HOST_MARKER`) in the descriptor's `capabilities`. Keep taking an envelope
+  without `host`, since older clients send none.
+- A service that checks an envelope's fields itself: allow `host`.
+- A client double typed as `BeaconClient`: add `signFor`, and let `subscribeMailbox` take a wallet.
+
 ## 1.10.0
 
 Release 1.10.0 adds `client.updateProfile` (`doc/spec/identity.md` §6). Nothing is deprecated.

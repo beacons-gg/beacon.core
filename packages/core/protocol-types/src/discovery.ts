@@ -82,7 +82,8 @@ export const serverDescriptorSchema = z
     //   - **Protocol markers**: "game:<slug>" once per game the operator admits, so no "game:" entry
     //     means open to every game. Then "op:<name>", "policy:<feature>" and "rule:<name>" for each
     //     op, policy feature and rule operator beyond the baseline (`markers.ts`), and
-    //     "access:members" when the server enforces `accessLevel` (`access.ts`).
+    //     "access:members" when the server enforces `accessLevel` (`access.ts`), and
+    //     "envelope:host" when it takes an envelope's `host` (`op.ts`).
     capabilities: z.array(z.string()).optional(),
     updated: isoTimestampSchema, // when this descriptor was (re)signed
     proof: proofSchema,
@@ -137,7 +138,7 @@ const GAME_ADMISSION_PREFIX = "game:";
  * unconditional marker would make "no extra capabilities" a state no server can be in again.
  */
 export function serviceCapabilities(capabilities: readonly string[] | undefined): string[] {
-  // A service is a bare word. Every marker is namespaced (`game:`, `op:`, `policy:`, `rule:`, `access:`; see
+  // A service is a bare word. Every marker is namespaced (`game:`, `op:`, `policy:`, `rule:`, `access:`, `envelope:`; see
   // `understands.ts`), so one rule keeps a future marker off the player's list.
   return (capabilities ?? []).filter((c) => !c.includes(":"));
 }

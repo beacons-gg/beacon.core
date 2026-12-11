@@ -180,15 +180,12 @@ Every route takes a signed op envelope (identity §5.1). The envelope's `game` n
 `POST /appdata` takes `{ env, data }`. `data` is the encrypted body as standard base64, and a deletion
 has none. The signed envelope stays small because the header's `hash` covers the body.
 
-**`host` is the server's own name** from its descriptor, and a server refuses any other value. An
-envelope doesn't say which server it is for. Without `host`, a dishonest server could pass a deletion
-it received on to the player's other servers.
+**`host` is the server's own name** from its descriptor, and a server refuses any other value. Without
+`host`, a dishonest server could pass a deletion it received on to the player's other servers. These ops
+always have `host` in their params. Every other op has it in the envelope (identity §5.4).
 
-A client signs `host` only when the server's address is that same name. A server that claimed another
-server's name would otherwise receive requests it can use there. A development server is exempt, since
-a phone reaches it by an address the server doesn't know. That holds only when the address and the
-claimed name are both local: `localhost`, a name under `.local` or a whole private IPv4 address. A name
-such as `10.example.com` only looks like one and gets no exemption.
+A client signs `host` only when the server's address is that same name, by the rule of identity §5.4. A
+server that claimed another server's name would otherwise receive requests it can use there.
 
 ### 4.1 Writing
 

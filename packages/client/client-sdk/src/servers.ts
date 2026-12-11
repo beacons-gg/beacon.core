@@ -325,6 +325,33 @@ export function mailboxEndpoint(origin: string): string {
 }
 
 /**
+ * Return the `host` to sign for a server, or `null` when no name it gives can be trusted. Pass it to
+ * `buildProfileRemoval`. For an op you send yourself call `client.signFor`, which also asks whether
+ * the server takes the field.
+ *
+ * What you sign for a host is good on the server of that name and on no other. A server could give
+ * another server's name as its own and use there what you signed, so the name has to be the address
+ * you call. Two local addresses may differ, since a phone reaches a development server by an address
+ * the server doesn't know. A server whose descriptor didn't verify or whose key changed gets `null`.
+ */
+export function signingHost(entry: ServerEntry): string | null {
+  const host = entry.verified && !entry.keyRefused ? entry.descriptor?.host : undefined;
+  return host !== undefined && isHostAt(host, entry.origin) ? host : null;
+}
+
+/** Whether `host` can be the name of the server called at `origin`: the rule of {@link signingHost}. */
+export function isHostAt(host: string, origin: string): boolean {
+  const defaultPort = /^http:/i.test(origin) ? /:80$/ : /:443$/;
+  const name = (authority: string) => authority.toLowerCase().replace(defaultPort, "");
+  const address = mailboxEndpoint(origin);
+  if (name(address) === name(host)) return true;
+  // Only a plain `host[:port]`: the host of `localhost:1@evil.example` is the part after the `@`.
+  const local = (authority: string) =>
+    ID_HOST_RE.test(authority) && originForHost(authority).startsWith("http://");
+  return local(address) && local(host);
+}
+
+/**
  * Return a server's address to show a player without the scheme: the descriptor's `host` when
  * there is one, else `origin` formatted by {@link mailboxEndpoint}.
  *

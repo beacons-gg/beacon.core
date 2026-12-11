@@ -12,7 +12,8 @@ import { CODE_FALLBACKS, NOT_FOUND_FALLBACKS, type ErrorCode } from "./result";
  *   descriptor field a new entry cannot break). `op:<name>` for a new op, `policy:<feature>` for a
  *   new policy field or value, `rule:<name>` for a new rule operator, all derived from what the
  *   build runs (`markers.ts`). `access:members` says the server enforces its `accessLevel`
- *   (`access.ts`). A client checks before it sends.
+ *   (`access.ts`), and `envelope:host` that it takes an envelope's `host` (`op.ts`). A client checks
+ *   before it sends.
  * - A **client** declares what it READS, in the {@link UNDERSTANDS_HEADER} request header, or a
  *   socket's handshake `auth.understands`. `code:<name>` for a new error code; `result:<field>` is
  *   reserved for a new op-result field. The server sends an addition only to a client that

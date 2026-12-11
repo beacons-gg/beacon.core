@@ -16,6 +16,7 @@ import {
 } from "@beaconsgg/identity";
 import {
   canonicalJson,
+  ENVELOPE_HOST_MARKER,
   opEnvelopeSchema,
   type OpEnvelope,
   type PlaceParams,
@@ -29,6 +30,7 @@ import {
   isRefusal,
   NetworkError,
   REQUEST_TIMEOUT_MS,
+  RequestTimeoutError,
   ServerError,
   type WireFetch,
   type WireRequest,
@@ -52,10 +54,31 @@ const SRV = "http://srv";
 const N1 = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const PINNED = "01ARZ3NDEKTSV4RRFFQ69G5FBW";
 
-/** The envelope POSTed on the `call`th request, checked against the wire schema. */
-function envelope(fetch: ReturnType<typeof fetchReturning>, call = 0): OpEnvelope {
-  return opEnvelopeSchema.parse(JSON.parse(sent(fetch, call).init.body ?? ""));
+/** The POSTs `fetch` was handed: the first signed call to a server reads its descriptor before. */
+const posts = (fetch: ReturnType<typeof fetchReturning>) =>
+  fetch.mock.calls
+    .filter(([, init]) => init.method === "POST")
+    .map(([url, init]) => ({ url, init }));
+
+/** The `call`th POST. */
+function posted(
+  fetch: ReturnType<typeof fetchReturning>,
+  call = 0,
+): { url: string; init: WireRequest } {
+  const post = posts(fetch)[call];
+  if (!post) throw new Error(`fetch was not handed ${call + 1} POST(s)`);
+  return post;
 }
+
+/** The envelope a request carries, bare or as `{env, data}`, checked against the wire schema. */
+function envelopeIn(init: WireRequest): OpEnvelope {
+  const body = JSON.parse(init.body ?? "") as object;
+  return opEnvelopeSchema.parse("env" in body ? body.env : body);
+}
+
+/** The envelope of the `call`th POST. */
+const envelope = (fetch: ReturnType<typeof fetchReturning>, call = 0): OpEnvelope =>
+  envelopeIn(posted(fetch, call).init);
 
 describe("signed writes", () => {
   afterEach(() => {
@@ -74,7 +97,7 @@ describe("signed writes", () => {
       N1,
     );
     expect(res).toEqual({ ok: true, version: 2 });
-    expect(sent(fetch).url).toBe(`${SRV}/rooms/r1%40srv/ops`);
+    expect(posted(fetch).url).toBe(`${SRV}/rooms/r1%40srv/ops`);
     const env = envelope(fetch);
     expect(env).toMatchObject({ op: "add", room: "r1@srv", nonce: N1, params: { n: 1 } });
     expect(verifyOp(env).ok).toBe(true);
@@ -310,7 +333,7 @@ describe("signed writes", () => {
       policy: {},
     } as unknown as PlaceParams;
     await createClient({ fetch }).placeRoom(SRV, wallet, params);
-    expect(sent(fetch).url).toBe(`${SRV}/rooms`);
+    expect(posted(fetch).url).toBe(`${SRV}/rooms`);
     expect(envelope(fetch)).toMatchObject({ op: "place", params });
   });
 
@@ -326,7 +349,7 @@ describe("signed writes", () => {
     await client.reportScout(SRV, wallet, { ...scout, name: "Kite", ttlSec: 60 });
     await client.reportScout(SRV, wallet, scout);
     await client.cancelScout(SRV, wallet, "s1");
-    expect(sent(fetch).url).toBe(`${SRV}/scouts`);
+    expect(posted(fetch).url).toBe(`${SRV}/scouts`);
     expect(envelope(fetch, 0)).toMatchObject({
       op: "report",
       params: { name: "Kite", expiresAt: "2026-01-01T00:01:00.000Z" },
@@ -344,8 +367,8 @@ describe("signed writes", () => {
       size: 3,
       base64: "AAAA",
     });
-    const body = JSON.parse(sent(fetch).init.body ?? "") as { env: OpEnvelope; data: string };
-    expect(sent(fetch).url).toBe(`${SRV}/media`);
+    const body = JSON.parse(posted(fetch).init.body ?? "") as { env: OpEnvelope; data: string };
+    expect(posted(fetch).url).toBe(`${SRV}/media`);
     expect(body.data).toBe("AAAA");
     expect(body.env).toMatchObject({
       op: "media.put",
@@ -360,10 +383,10 @@ describe("signed writes", () => {
     await client.proposePlace(SRV, wallet, { name: "Park" } as never, PINNED);
     await client.proposePlace(SRV, wallet, { name: "Park" } as never);
     await client.fetchMyProposals(SRV, wallet);
-    expect(sent(fetch, 0).url).toBe(`${SRV}/places/propose`);
+    expect(posted(fetch, 0).url).toBe(`${SRV}/places/propose`);
     expect(envelope(fetch, 0)).toMatchObject({ op: "places.propose", nonce: PINNED });
     expect(envelope(fetch, 1).nonce).not.toBe(PINNED);
-    expect(sent(fetch, 2).url).toBe(`${SRV}/places/proposals/fetch`);
+    expect(posted(fetch, 2).url).toBe(`${SRV}/places/proposals/fetch`);
     expect(envelope(fetch, 2)).toMatchObject({
       op: "places.proposals.fetch",
       params: { limit: 50 },
@@ -418,7 +441,7 @@ describe("signed writes", () => {
     });
     await client.requestAccess(SRV, wallet);
     await client.fetchAccess(SRV, wallet);
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    expect(posts(fetch).map(({ url }) => url)).toEqual([
       `${SRV}/access/request`,
       `${SRV}/access/request`,
       `${SRV}/access/status`,
@@ -463,7 +486,7 @@ describe("signed writes", () => {
         id: N1,
       });
       await client.report(SRV, wallet, { type: "player", did: wallet.account.did }, "hate", "");
-      expect(sent(fetch).url).toBe(`${SRV}/reports`);
+      expect(posted(fetch).url).toBe(`${SRV}/reports`);
       const env = envelope(fetch);
       expect(env).toMatchObject({
         op: "reports.file",
@@ -488,7 +511,7 @@ describe("signed writes", () => {
         reports: [{ ...mine, reason: "other" }],
         nextCursor: "next",
       });
-      expect(sent(fetch).url).toBe(`${SRV}/reports/mine`);
+      expect(posted(fetch).url).toBe(`${SRV}/reports/mine`);
       expect(envelope(fetch)).toMatchObject({ op: "reports.mine", game: "kites", params: {} });
       await client.fetchMyReports(SRV, wallet, { cursor: "next", limit: 20 });
       expect(envelope(fetch, 1).params).toEqual({ cursor: "next", limit: 20 });
@@ -513,7 +536,7 @@ describe("signed writes", () => {
     await client.fetchMail(SRV, wallet);
     await client.ackMail(SRV, wallet, ["m1"]);
     await client.fetchMail(SRV, wallet);
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    expect(posts(fetch).map(({ url }) => url)).toEqual([
       `${SRV}/mailbox`,
       `${SRV}/mailbox/fetch`,
       `${SRV}/mailbox/ack`,
@@ -526,6 +549,204 @@ describe("signed writes", () => {
     const sub = client.buildMailboxSubscribe(wallet);
     expect(sub).toMatchObject({ op: "mailbox.subscribe", params: {} });
     expect(verifyOp(sub).ok).toBe(true);
+  });
+});
+
+describe("the host a signed call is for", () => {
+  const AT = "https://a.example";
+  const takesHost = signDescriptorFor("a.example", [ENVELOPE_HOST_MARKER]);
+  /** A server that answers `descriptor` on its descriptor route, and `{ ok: true }` elsewhere. */
+  const serving = (descriptor: () => WireResponse | Promise<WireResponse>) =>
+    vi.fn<WireFetch>((url) =>
+      Promise.resolve(url.endsWith("/server/descriptor") ? descriptor() : reply({ ok: true })),
+    );
+  const hostsSigned = (fetch: ReturnType<typeof serving>) =>
+    posts(fetch).map((_, i) => envelope(fetch, i).host);
+  const descriptorReads = (fetch: ReturnType<typeof serving>) =>
+    fetch.mock.calls.filter(([url]) => url.endsWith("/server/descriptor")).length;
+
+  it("is signed into every op without a room, whichever call sends it", async () => {
+    const fetch = serving(() => reply(takesHost));
+    const client = createClient({ fetch, game: "kites" });
+    const op = { op: "x", params: {} };
+    await client.placeRoom(AT, wallet, {} as PlaceParams);
+    await client.cancelScout(AT, wallet, "s1");
+    await client.putMedia(AT, wallet, { hash: "h", type: "image/png", size: 1, base64: "AA==" });
+    await client.proposePlace(AT, wallet, {} as never);
+    await client.sendMail(AT, wallet, wallet.account.did, "hi");
+    await client.fetchMail(AT, wallet);
+    await client.fetchAccess(AT, wallet).catch(() => {});
+    await client.postSigned(AT, "/x", wallet, op);
+    await client.postSignedOrThrow(AT, "/x", wallet, op);
+    await client.uploadSignedOrThrow(AT, "/x", wallet, op, "AA==");
+    const envelopes = posts(fetch).map(({ init }) => envelopeIn(init));
+    expect(envelopes).toHaveLength(10);
+    for (const env of envelopes) {
+      expect(env, env.op).toMatchObject({ host: "a.example", game: "kites" });
+      expect(verifyOp(env).ok, env.op).toBe(true);
+    }
+    expect(descriptorReads(fetch)).toBe(1);
+  });
+
+  it("stays out of a room op, whose room names the server", async () => {
+    const fetch = serving(() => reply(takesHost));
+    await createClient({ fetch }).sendOp(AT, wallet, "r1@a.example", "take", {});
+    expect(envelope(fetch)).not.toHaveProperty("host");
+    expect(descriptorReads(fetch)).toBe(0);
+  });
+
+  it("signs for one server without sending", async () => {
+    const fetch = serving(() => reply(takesHost));
+    const intent = { op: "x", params: {}, nonce: PINNED };
+    const env = await createClient({ fetch }).signFor(`${AT}/`, wallet, intent);
+    expect(env).toMatchObject({ host: "a.example", nonce: PINNED });
+    expect(posts(fetch)).toEqual([]);
+  });
+
+  it.each([
+    ["a server from before the field", () => reply(signDescriptorFor("a.example", ["mailbox"]))],
+    [
+      "a server that gives another's name",
+      () => reply(signDescriptorFor("good.example", [ENVELOPE_HOST_MARKER])),
+    ],
+  ])("is left out for %s, which is asked once", async (_name, descriptor) => {
+    const fetch = serving(descriptor);
+    const client = createClient({ fetch });
+    await client.fetchMail(AT, wallet);
+    await client.fetchMail(AT, wallet);
+    expect(hostsSigned(fetch)).toEqual([undefined, undefined]);
+    expect(descriptorReads(fetch)).toBe(1);
+  });
+
+  it.each([
+    ["a failure", () => platformReply("{}", 503)],
+    ["a refusal", () => platformReply('{"ok":false,"error":"rateLimited"}', 429)],
+    ["a page that is no descriptor", () => platformReply("<html>", 200)],
+    ["a descriptor this build can't read", () => reply({ host: 1 })],
+  ])("is left out after %s, and asked for again 30 seconds later", async (_name, first) => {
+    let now = 0;
+    const answers = [first(), reply(takesHost)];
+    const fetch = serving(() => answers.shift()!);
+    const client = createClient({ fetch, now: () => now });
+    await client.fetchMail(AT, wallet);
+    now = 29_999;
+    await client.fetchMail(AT, wallet);
+    now = 30_000;
+    await client.fetchMail(AT, wallet);
+    expect(hostsSigned(fetch)).toEqual([undefined, undefined, "a.example"]);
+  });
+
+  it("doesn't wait for ever for a descriptor, whatever the client's own timeout is", async () => {
+    vi.useFakeTimers();
+    try {
+      const answers = [new Promise<WireResponse>(() => {}), reply(takesHost)];
+      const fetch = serving(() => answers.shift()!);
+      const client = createClient({ fetch, timeoutMs: null });
+      const hung = expect(client.fetchMail(AT, wallet)).rejects.toBeInstanceOf(RequestTimeoutError);
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+      await hung;
+      await client.fetchMail(AT, wallet);
+      expect(hostsSigned(fetch)).toEqual(["a.example"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe("when the server changes while the client remembers it", () => {
+    const older = signDescriptorFor("a.example", ["mailbox"]);
+    const REFUSED = '{"ok":false,"error":"invalid"}';
+
+    /** A server that `serves` a descriptor and takes an op only with the host that one asks for. */
+    function changing(serves: { descriptor: typeof older; takes: string | undefined }) {
+      return vi.fn<WireFetch>((url, init) => {
+        if (url.endsWith("/server/descriptor")) return Promise.resolve(reply(serves.descriptor));
+        const { host } = envelopeIn(init);
+        return Promise.resolve(
+          host === serves.takes ? reply({ ok: true }) : platformReply(REFUSED, 400),
+        );
+      });
+    }
+
+    it.each([
+      ["to a version from before the field", takesHost, "a.example", older, undefined],
+      ["to one that requires the host", older, undefined, takesHost, "a.example"],
+    ])("%s, signs the op once more", async (_name, before, first, after, second) => {
+      const serves = { descriptor: before, takes: first };
+      const fetch = changing(serves);
+      const client = createClient({ fetch });
+      await client.fetchMail(AT, wallet);
+      Object.assign(serves, { descriptor: after, takes: second });
+
+      const op = { op: "x", params: {} };
+      await expect(client.postSignedOrThrow(AT, "/x", wallet, op)).resolves.toEqual({ ok: true });
+      await client.uploadSignedOrThrow(AT, "/x", wallet, op, "AA==");
+      expect(hostsSigned(fetch)).toEqual([first, first, second, second]);
+      // The same op, so a server that did take the first one answers the second the same.
+      expect(envelope(fetch, 2).nonce).toBe(envelope(fetch, 1).nonce);
+    });
+
+    it("gives the refusal when the descriptor still says the same", async () => {
+      const fetch = changing({ descriptor: takesHost, takes: "other.example" });
+      const mail = await createClient({ fetch }).fetchMail(AT, wallet);
+      expect(mail).toEqual({ ok: false, error: "invalid" });
+      expect(posts(fetch)).toHaveLength(1);
+    });
+
+    it("gives the refusal when the descriptor can't be read any more", async () => {
+      let reads = 0;
+      const fetch = vi.fn<WireFetch>((url) => {
+        if (!url.endsWith("/server/descriptor")) {
+          return Promise.resolve(platformReply(REFUSED, 400));
+        }
+        return reads++ === 0
+          ? Promise.resolve(reply(takesHost))
+          : Promise.reject(new TypeError("offline"));
+      });
+      const mail = await createClient({ fetch }).fetchMail(AT, wallet);
+      expect(mail).toEqual({ ok: false, error: "invalid" });
+      expect(posts(fetch)).toHaveLength(1);
+    });
+  });
+
+  it("throws the fault of a server it can't reach, and sends nothing", async () => {
+    const fetch = serving(() => Promise.reject(new TypeError("offline")));
+    const mail = createClient({ fetch }).fetchMail(AT, wallet);
+    await expect(mail).rejects.toBeInstanceOf(NetworkError);
+    expect(posts(fetch)).toEqual([]);
+  });
+
+  it("is read once for calls at the same time, and again after 10 minutes", async () => {
+    let now = 0;
+    const answers = [signDescriptorFor("a.example"), takesHost];
+    const fetch = serving(() => reply(answers.shift()));
+    const client = createClient({ fetch, now: () => now });
+    await Promise.all([client.fetchMail(AT, wallet), client.fetchMail(AT, wallet)]);
+    now = 10 * 60_000 - 1;
+    await client.fetchMail(AT, wallet);
+    expect(descriptorReads(fetch)).toBe(1);
+    now += 1;
+    await client.fetchMail(AT, wallet);
+    expect(hostsSigned(fetch)).toEqual([undefined, undefined, undefined, "a.example"]);
+  });
+
+  it("is read again after the clock was set back", async () => {
+    let now = 24 * 3_600_000;
+    const answers = [signDescriptorFor("a.example"), takesHost];
+    const fetch = serving(() => reply(answers.shift()));
+    const client = createClient({ fetch, now: () => now });
+    await client.fetchMail(AT, wallet);
+    now = 0;
+    await client.fetchMail(AT, wallet);
+    expect(hostsSigned(fetch)).toEqual([undefined, "a.example"]);
+  });
+
+  it("is known from the descriptor verifyServer read", async () => {
+    const fetch = serving(() => reply(takesHost));
+    const client = createClient({ fetch });
+    await client.addServer("a.example");
+    await client.fetchMail(AT, wallet);
+    expect(hostsSigned(fetch)).toEqual(["a.example"]);
+    expect(descriptorReads(fetch)).toBe(1);
   });
 });
 
@@ -547,7 +768,7 @@ describe("the game slug", () => {
     await client.cancelScout(SRV, wallet, "s1");
     await client.putMedia(SRV, wallet, { hash: "h", type: "image/webp", size: 1, base64: "AA==" });
     await client.sendMail(SRV, wallet, createAccount().did, "hi");
-    const bodies = fetch.mock.calls.map(([, init]) => JSON.parse(init.body ?? "") as object);
+    const bodies = posts(fetch).map(({ init }) => JSON.parse(init.body ?? "") as object);
     const envs = bodies.map((b) => ("env" in b ? b.env : b) as OpEnvelope);
     expect(envs.map((e) => [e.op, e.game])).toEqual([
       ["take", "kites"],
@@ -995,13 +1216,13 @@ describe("profiles", () => {
   });
 
   describe("removeProfile", () => {
-    const removal = buildProfileRemoval(account, { version: 2, host: "srv.example" });
+    const removal = buildProfileRemoval(account, { version: 2, host: "srv" });
     const remove = (fetch: WireFetch) => createClient({ fetch }).removeProfile(SRV, removal);
 
     it("posts the removal, and returns the server's refusal with the held version", async () => {
       const ok = fetchReturning({ ok: true, id: account.did, version: 2 });
       await expect(remove(ok)).resolves.toEqual({ ok: true });
-      expect(sent(ok).url).toBe(`${SRV}/profiles/remove`);
+      expect(posted(ok).url).toBe(`${SRV}/profiles/remove`);
       expect(JSON.parse(sent(ok).init.body as string)).toEqual(removal);
       const stale = fetchReturning({ ok: false, error: "stale", version: 5 }, 409);
       await expect(remove(stale)).resolves.toEqual({ ok: false, error: "stale", version: 5 });
@@ -1013,6 +1234,17 @@ describe("profiles", () => {
       const old = fetchPlatformReply({ ok: false, error: "unknownRoute" }, 404);
       await expect(remove(old)).resolves.toEqual({ ok: false, error: "unknownRoute" });
     });
+
+    it("sends a removal only to the server it names", async () => {
+      const fetch = fetchReturning({ ok: true });
+      const { removeProfile } = createClient({ fetch });
+      const elsewhere = await removeProfile("https://other.example", removal);
+      expect(elsewhere).toEqual({ ok: false, error: "invalid" });
+      expect(fetch).not.toHaveBeenCalled();
+      // Two local addresses may differ: a phone has the development server's other name.
+      const local = buildProfileRemoval(account, { version: 2, host: "localhost:3001" });
+      expect(await removeProfile("http://192.168.1.5:3001", local)).toEqual({ ok: true });
+    });
   });
 
   // Both writes decode through one helper, so each gets the whole matrix.
@@ -1021,7 +1253,7 @@ describe("profiles", () => {
     removeProfile: (fetch: WireFetch) =>
       createClient({ fetch }).removeProfile(
         SRV,
-        buildProfileRemoval(account, { version: 2, host: "srv.example" }),
+        buildProfileRemoval(account, { version: 2, host: "srv" }),
       ),
   };
 
@@ -1275,7 +1507,7 @@ describe("the default fetch", () => {
     const client = createClient();
     globalThis.fetch = swapped as unknown as typeof fetch;
     try {
-      await client.fetchMail(SRV, wallet);
+      await client.getOrThrow(SRV, "/x");
     } finally {
       globalThis.fetch = original;
     }
@@ -1340,7 +1572,7 @@ describe("the throwing calls (an operator console's model)", () => {
       op: "admin.status",
       params: {},
     });
-    expect(sent(fetch).init.headers).toEqual({
+    expect(posted(fetch).init.headers).toEqual({
       "content-type": "application/json",
       ...ACCEPT_JSON,
     });
@@ -1364,10 +1596,10 @@ describe("the throwing calls (an operator console's model)", () => {
       { op: "media.put", params: { hash: "h", type: "image/webp", size: 3 } },
       "AAAA",
     );
-    const body = JSON.parse(sent(fetch).init.body ?? "") as { env: OpEnvelope; data: string };
+    const body = JSON.parse(posted(fetch).init.body ?? "") as { env: OpEnvelope; data: string };
     expect(body.data).toBe("AAAA");
     expect(body.env).toMatchObject({ op: "media.put", params: { hash: "h" } });
-    expect(sent(fetch).init.headers).toMatchObject(ACCEPT_JSON);
+    expect(posted(fetch).init.headers).toMatchObject(ACCEPT_JSON);
   });
 
   it("sign returns the envelope a route would get, without sending it", () => {
