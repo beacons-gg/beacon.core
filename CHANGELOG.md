@@ -10,6 +10,11 @@ Release 1.10.0 adds `client.updateProfile` (`doc/spec/identity.md` §6). Nothing
   servers. A game that builds and publishes the whole profile itself can drop that code. Check such
   code when you keep it: `buildProfile` takes `devices`, `revoked`, `avatar`, `handles` and `services`
   only from what you pass, and a profile without `revoked` can let a revoked device back in.
+- A game with app data: check `writerRevoked` in the result of `client.syncAppData` before you store the
+  data. On a device without data, when the only save found is by a device the player revoked, the status
+  is now `unsaved` and no save is written. Ask the player, then sync again with the data they chose and
+  the returned `base`. The [client SDK's README](packages/client/client-sdk/README.md#private-saves) has
+  an example. Release 1.9.0 wrote the save again as the new device's own before the game could check it.
 - A server: keep each device that an accepted profile revoked, also when a later profile leaves it out.
 - A client double typed as `BeaconClient`: add `updateProfile`.
 

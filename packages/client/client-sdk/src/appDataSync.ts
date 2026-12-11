@@ -70,12 +70,12 @@ const MAX_RETRIES = 3;
 const MAX_REMEMBERED = 16;
 
 /**
- * Where the SDK keeps a small record for each save: this install's id and the number of its last
- * write. Any storage that survives a restart will do, such as `AsyncStorage` or `localStorage`. The
- * record holds nothing secret.
+ * Where the SDK keeps two small records for each save: this install's id with the number of its last
+ * write, and the devices the player has revoked. Any storage that survives a restart will do, such as
+ * `AsyncStorage` or `localStorage`. The records hold nothing secret.
  *
  * Use storage that belongs to this install, and keep it out of device backups. Two copies of an app
- * that share one record would number their writes alike, and one could hide the other's.
+ * that share one store would number their writes alike, and one could hide the other's.
  */
 export interface AppDataStore {
   /** Read the value stored under `key`, or `null` when there is none. */
@@ -242,6 +242,7 @@ export interface AppDataServerReport {
  * - `partial`: at least one server holds this data. `servers` says what went wrong with the others.
  * - `unsaved`: no server holds this data yet. Keep it and sync again later. The status is the same
  *   when a server deleted everything and another one, which may still have the save, didn't answer.
+ *   With `writerRevoked` the data is a revoked device's save. Ask the player before you keep it.
  * - `deleted`: the player deleted the save on another device. Clear the data on this one. To keep it
  *   anyway, sync again with the old data as `local` and `null` as `base`.
  * - `empty`: there is no data here, and every server answered that it has none.
@@ -282,9 +283,17 @@ export interface AppDataSyncResult<T> {
    */
   behind: boolean;
   /**
-   * `true` when there was no data here, and the only save was one by a device the player has revoked.
-   * `data` is then that save as it was, with no merge. Check it as your `merge` would. With the status
-   * `unreadable`, `true` means that the save in the way is by such a device.
+   * `true` when there is no data here, and the only save found is by a device the player has revoked.
+   * `data` is then that save as it is, the status is `unsaved` and no save was written. It can be the
+   * last one from a lost phone, or one a thief made, so don't store it before the player said it is
+   * theirs. Look at `servers` first: one that failed may have a save of the player's own.
+   *
+   * Then sync again with this `base` and that data as `local`, or your starting data when the player
+   * doesn't want it. That sync calls your `merge` with the same save and `writerRevoked`, and writes
+   * what you return. Return `local` there to keep to the player's answer. `deleteAppData` deletes the
+   * save instead.
+   *
+   * With the status `unreadable`, `true` means that the save in the way is by such a device.
    */
   writerRevoked: boolean;
   /** How each server came out, in the order you passed them. */
@@ -569,6 +578,25 @@ async function readInstall(store: AppDataStore, key: string): Promise<InstallRec
   }
 }
 
+/** What a device remembers of the newest profile it has seen. */
+type KnownProfile = AppDataBase["profile"];
+
+const isKnownProfile = (known: KnownProfile): known is NonNullable<KnownProfile> =>
+  Number.isSafeInteger(known?.version) && Array.isArray(known?.revoked ?? []);
+
+const profileKey = (save: string) => `beacon.appdata.v1.${save}.profile`;
+
+/** The newest profile any sync of the save has seen. A base goes with the data, this one stays. */
+async function readProfile(store: AppDataStore, save: string): Promise<KnownProfile> {
+  const raw = await store.getItem(profileKey(save));
+  try {
+    const known = JSON.parse(raw ?? "null") as KnownProfile | null;
+    return known && isKnownProfile(known) ? known : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The `seen` of a new write over `base` and `headers`. Its own number is stored before anything is
  * sent, so a crash after the upload never uses one twice.
@@ -684,8 +712,7 @@ function readBase(base: AppDataBase | null, save: string): AppDataBase | null {
     Array.isArray(base.merged) &&
     Number.isSafeInteger(base.version) &&
     !Number.isNaN(Date.parse(base.savedAt)) &&
-    (profile === undefined ||
-      (Number.isSafeInteger(profile?.version) && Array.isArray(profile.revoked ?? [])));
+    (profile === undefined || isKnownProfile(profile));
   return usable ? base : null;
 }
 
@@ -793,7 +820,7 @@ interface Session {
   /** The newest profile, to publish where it is missing, or `null` when every copy is an old one. */
   profile: ProfileDoc | null;
   /** What to remember of the newest profile. */
-  known: AppDataBase["profile"];
+  known: KnownProfile;
   revoked: readonly DidKey[];
   isRevoked(device: DidKey): boolean;
   /** Whether a record, or the data in it, comes from a revoked device. */
@@ -810,22 +837,25 @@ export function appDataSync(deps: AppDataSyncDeps) {
   /**
    * Read the newest profile among the servers' copies and the caller's own.
    *
-   * @param remembered - What the base says of the newest profile this device has seen.
+   * @param memory - Where the device keeps what it has seen of the newest profile.
    */
   async function begin(
     wallet: LinkedWallet,
     game: GameSlug,
     servers: readonly ServerEntry[],
     own: ProfileDoc | null | undefined,
-    remembered?: AppDataBase["profile"],
+    memory?: { store: AppDataStore; save: string; base: AppDataBase | null },
   ): Promise<Session> {
     const account = wallet.account.did;
-    // Only a server that may hear the account's name is asked for its profile.
-    const copies = await Promise.all(
-      servers
+    const [stored, ...copies] = await Promise.all([
+      memory && readProfile(memory.store, memory.save),
+      // Only a server that may hear the account's name is asked for its profile.
+      ...servers
         .filter((s) => appDataHost(s) !== null)
         .map((s) => deps.fetchProfile(s.origin, account)),
-    );
+    ]);
+    const based = memory?.base?.profile;
+    const remembered = (based?.version ?? 0) > (stored?.version ?? 0) ? based : stored;
     // As of 1970, when nothing had expired: a device whose authorization ran out since doesn't make
     // the player's revocations any less theirs.
     const newest = bestVerifiedProfile(account, [own ?? null, ...copies], 0);
@@ -833,12 +863,16 @@ export function appDataSync(deps: AppDataSyncDeps) {
     const profile = old ? null : newest;
     const { version = 0, revoked = [] } = profile ?? remembered ?? {};
     const isRevoked = (device: DidKey) => revoked.includes(device);
+    const known = version === 0 ? undefined : { version, revoked };
+    if (memory && known && version > (stored?.version ?? 0)) {
+      await memory.store.setItem(profileKey(memory.save), JSON.stringify(known));
+    }
     return {
       wallet,
       game,
       account,
       profile,
-      known: version === 0 ? undefined : { version, revoked },
+      known,
       revoked,
       isRevoked,
       byRevoked: (header) =>
@@ -1057,7 +1091,7 @@ export function appDataSync(deps: AppDataSyncDeps) {
     const startDigest = data === null ? null : digestOf(data);
     let digest = startDigest;
     const [session, first] = await Promise.all([
-      begin(wallet, game, servers, input.profile, given?.profile),
+      begin(wallet, game, servers, input.profile, { store, save, base: given }),
       look({ wallet, game }, servers, name),
     ]);
     const { profile, known, revoked, isRevoked, byRevoked } = session;
@@ -1144,9 +1178,15 @@ export function appDataSync(deps: AppDataSyncDeps) {
         return end(gathered.stop === "moved" ? "unknown" : nothing());
       }
 
-      const usable = held.filter((h) => h.report.ok);
       ({ data, digest } = gathered);
-      writerRevoked ||= gathered.writerRevoked;
+      const usable = held.filter((h) => h.report.ok);
+      // Sealing the save again would make it this device's own, and every other device would then trust
+      // it. The game checks it first, and the next sync merges and writes what the game kept.
+      if (gathered.writerRevoked) {
+        writerRevoked = true;
+        await shareReaders(session, usable, readers);
+        return end("unsaved");
+      }
       const { added, skipped, dirty } = gathered;
       const trusted = added.filter((h) => !byRevoked(h));
       const facts = {
@@ -1262,6 +1302,7 @@ export function appDataSync(deps: AppDataSyncDeps) {
     const skipped: AppDataSaveHeader[] = [];
     let target: Target | null = null;
     let moved = false;
+    let missed = false; // whether a save of the player's own can't be read now, but maybe later
     let writerRevoked = false;
     const end = (stop?: "moved" | "unreadable"): Gathered<T> => ({
       data,
@@ -1275,6 +1316,9 @@ export function appDataSync(deps: AppDataSyncDeps) {
     });
     for (const header of plan.unseen) {
       const revoked = session.byRevoked(header);
+      const hash = appDataRecordHash(header);
+      // The revoked devices' saves come last. They don't stand in for one that can be read later.
+      if (revoked && data === null && missed) break;
       const open = (body: Uint8Array) => openAppData(session.wallet, header, body);
       const got = await download(session, held, header, open);
       if (!got.ok) {
@@ -1287,6 +1331,7 @@ export function appDataSync(deps: AppDataSyncDeps) {
           return end("unreadable");
         }
         moved ||= got.reason === "moved";
+        missed ||= !revoked && held.some((h) => h.hash === hash && h.report.error !== "badRecord");
         continue;
       }
       let remote: T;
@@ -1301,6 +1346,13 @@ export function appDataSync(deps: AppDataSyncDeps) {
         writerRevoked = true; // the player can go on without it, which the game has to ask
         return end("unreadable");
       }
+      if (revoked && data === null) {
+        // The game gets this one as it is. A merge would take it for the device's own data.
+        data = remote;
+        digest = digestOf(data);
+        writerRevoked = true;
+        break;
+      }
       // A save that holds everything this data came from, by a device that can be believed.
       const ahead =
         added.length === 0 && !revoked && (base === null || appDataIncludes(header, base));
@@ -1308,7 +1360,6 @@ export function appDataSync(deps: AppDataSyncDeps) {
       if (data === null || (ahead && !dirty)) {
         data = remote; // nothing changed here, so there is nothing to merge
         digest = digestOf(data);
-        writerRevoked = revoked;
       } else {
         const { savedAt } = header;
         const writers = appDataWriters(header);
@@ -1329,7 +1380,7 @@ export function appDataSync(deps: AppDataSyncDeps) {
     const game = calls.gameOf(input);
     const base = readBase(input.base, save);
     const [session, first] = await Promise.all([
-      begin(wallet, game, servers, input.profile, base?.profile),
+      begin(wallet, game, servers, input.profile, { store, save, base }),
       look({ wallet, game }, servers, name),
     ]);
     for (let attempt = 0; ; attempt++) {

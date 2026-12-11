@@ -84,6 +84,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** What the device's store has of its own writes, beside what it remembers of the profile. */
+const installRecord = (of: TestDevice) =>
+  [...of.store.map].find(([key]) => !key.endsWith(".profile"))?.[1];
 const later = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
 const held = (s: FakeServer) => s.header(wallet.account.did) as AppDataSaveHeader;
 const outcomes = (result: { servers: { ok: boolean; error?: string }[] }) =>
@@ -438,7 +441,7 @@ describe("syncAppData: several devices", () => {
     one.add("ace");
     let stored: string | undefined;
     a.before = (path) => {
-      if (path === "/appdata") stored = [...one.store.map.values()][0];
+      if (path === "/appdata") stored = installRecord(one);
     };
     await one.sync();
     expect(JSON.parse(stored ?? "")).toEqual({ install: held(a).install, number: 1 });
@@ -1002,8 +1005,7 @@ describe("a revoked device", () => {
     const result = await one.sync();
     expect(result).toMatchObject({ status: "synced", data: deck("ace", "forged") });
     expect(one.merges).toMatchObject([{ remote: deck("forged"), writerRevoked: true }]);
-    const [stored] = [...lost.store.map.values()];
-    const { install } = JSON.parse(stored!) as { install: string };
+    const { install } = JSON.parse(installRecord(lost)!) as { install: string };
     expect(appDataSeenNumber(held(b).seen, install)).toBe(0);
     one.add("two");
     await one.sync();
@@ -1048,9 +1050,138 @@ describe("a revoked device", () => {
     await lost.sync();
     revoke(lost);
     const one = phone();
-    expect(await one.sync()).toMatchObject({ data: deck("late"), writerRevoked: true });
+    expect(await one.sync()).toMatchObject({
+      status: "unsaved",
+      data: deck("late"),
+      base: null,
+      changed: true,
+      writerRevoked: true,
+    });
+    expect([held(a), held(b)].map((h) => h.device)).toEqual([
+      lost.wallet.device.did,
+      lost.wallet.device.did,
+    ]);
+    // Every other device hears the same until one of them has checked the save.
+    expect(await phone().sync()).toMatchObject({ status: "unsaved", writerRevoked: true });
+  });
+
+  it("has its save checked by the merge once the game kept some of it", async () => {
+    const lost = phone();
+    lost.add("late", "forged");
+    await lost.sync();
+    revoke(lost);
+    const one = phone();
+    await one.sync();
+    one.data = deck("late"); // what the game takes over
+    const merge = vi.fn(({ local }: { local: unknown }) => local as ReturnType<typeof deck>);
+    const result = await one.sync({ merge });
+    expect(merge).toHaveBeenCalledOnce();
+    expect(merge).toHaveBeenCalledWith(expect.objectContaining({ writerRevoked: true }));
+    expect(result).toMatchObject({ status: "synced", data: deck("late"), writerRevoked: false });
     expect(held(a).device).toBe(one.wallet.device.did);
     expect(await phone().sync()).toMatchObject({ data: deck("late"), writerRevoked: false });
+  });
+
+  it("doesn't stand in for a save of the player's that another server has", async () => {
+    const [two, lost] = [phone(), phone()];
+    lost.servers = [a.entry];
+    two.servers = [b.entry];
+    lost.add("forged");
+    two.add("ace");
+    await lost.sync();
+    await two.sync();
+    revoke(lost);
+    const result = await phone().sync();
+    expect(result).toMatchObject({ status: "synced", writerRevoked: false });
+    expect(result.data).toEqual(deck("ace", "forged"));
+  });
+
+  it("doesn't stand in for one that can't be read now", async () => {
+    const [two, lost] = [phone(), phone()];
+    lost.servers = [a.entry];
+    two.servers = [b.entry];
+    lost.add("forged");
+    two.add("ace");
+    await lost.sync();
+    await two.sync();
+    revoke(lost);
+    b.before = (path) => {
+      if (path === "/appdata/fetch") throw new TypeError("fetch failed");
+    };
+    const one = phone();
+    const result = await one.sync();
+    expect(result).toMatchObject({ status: "unknown", data: null, writerRevoked: false });
+    expect(outcomes(result)).toEqual(["ok", "unreachable"]);
+    b.before = undefined;
+    expect(await one.sync()).toMatchObject({ status: "synced", data: deck("ace", "forged") });
+  });
+
+  it("is offered when the player's own save is damaged everywhere", async () => {
+    const [two, lost] = [phone(), phone()];
+    lost.servers = [a.entry];
+    two.servers = [b.entry];
+    lost.add("late");
+    two.add("ace");
+    await lost.sync();
+    await two.sync();
+    revoke(lost);
+    b.rows.forEach((row) => (row.data = toBase64(new Uint8Array(9))));
+    const result = await phone().sync();
+    expect(result).toMatchObject({ status: "unsaved", data: deck("late"), writerRevoked: true });
+    expect(outcomes(result)).toEqual(["ok", "badRecord"]);
+  });
+
+  it("is never merged with another one before the game saw it", async () => {
+    const [lost, stolen] = [phone(), phone()];
+    plant(lost, [a], deck("late"), { version: 2 });
+    plant(stolen, [b], deck("forged"), { version: 1 });
+    publish(profileOf({ revoked: [lost, stolen].map((d) => d.wallet.device.did) }));
+    const one = phone();
+    const result = await one.sync();
+    expect(result).toMatchObject({ status: "unsaved", data: deck("late"), writerRevoked: true });
+    expect(one.merges).toEqual([]);
+    expect(await one.sync()).toMatchObject({ status: "synced" });
+    expect(one.merges.map((m) => m.writerRevoked)).toEqual([true, true]);
+  });
+
+  it("stays revoked for a new phone, though no data came with the memory of it", async () => {
+    const before = profile;
+    const lost = phone();
+    lost.add("forged");
+    await lost.sync();
+    revoke(lost);
+    const one = phone();
+    one.profile = null; // it has only the recovery phrase
+    const first = await one.sync();
+    expect(first).toMatchObject({ status: "unsaved", writerRevoked: true, base: null });
+
+    a.down = true;
+    b.profiles.set(before.id, before);
+    one.data = deck("new");
+    await one.sync();
+    expect(one.merges).toMatchObject([{ remote: deck("forged"), writerRevoked: true }]);
+  });
+
+  it("leaves its save to the player after a deletion that doesn't cover it", async () => {
+    const [one, lost] = [phone(), phone()];
+    one.servers = [a.entry];
+    one.add("ace");
+    await one.sync();
+    const two = one.clone();
+    plant(lost, [b], deck("forged"));
+    revoke(lost);
+    await one.delete();
+    two.servers = [a.entry, b.entry];
+    const asked = await two.sync();
+    expect(asked).toMatchObject({
+      status: "unsaved",
+      data: deck("forged"),
+      base: null, // the old one would clear the player's answer again
+      writerRevoked: true,
+    });
+
+    expect((await two.delete()).ok).toBe(true); // the player wants none of it
+    expect(await phone().sync()).toMatchObject({ status: "deleted", data: null });
   });
 
   it("leaves behind a save that the others seal again for a server that missed it", async () => {
@@ -1350,10 +1481,13 @@ describe("linked devices", () => {
       writers: [lost.wallet.device.did],
       seen: [[held(a).install, 1]], // nothing the lost device claimed
     });
+    b.readers.clear();
     const result = await linked.sync({ readers });
-    expect(result).toMatchObject({ status: "synced", data: deck("ace"), writerRevoked: true });
-    expect(held(a)).not.toHaveProperty("writers");
+    expect(result).toMatchObject({ status: "unsaved", data: deck("ace"), writerRevoked: true });
+    expect(held(a)).toHaveProperty("writers");
+    expect([...b.readers.values()]).toEqual([readers]); // the list still went to the server without
     expect((await linked.sync()).status).toBe("synced");
+    expect(held(a)).not.toHaveProperty("writers");
   });
 
   it("has no say in what a deletion covers once it is revoked", async () => {

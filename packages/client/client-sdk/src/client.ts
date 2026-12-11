@@ -1548,6 +1548,9 @@ export function createClient(config: ClientConfig = {}) {
      * Pass the data and the `base` the last sync returned, then store the returned `data` and `base`
      * together in one write. Your `merge` runs only when another device changed the save too.
      *
+     * With the status `unsaved` and `writerRevoked`, the data is the save of a device the player
+     * revoked. Ask the player before you store that data.
+     *
      * The save is encrypted before it leaves the device, so no server can read it. One server that
      * is down or full never stops the others: read `status`, and each server's outcome in `servers`.
      * Two syncs of one save with the same `store` run one after the other.
@@ -1569,7 +1572,8 @@ export function createClient(config: ClientConfig = {}) {
      *   profile,
      *   merge: ({ local, remote }) => ({ cards: [...new Set([...local.cards, ...remote.cards])] }),
      * });
-     * if (result.status !== "newer") await save({ data: result.data, base: result.base });
+     * if (result.status === "unsaved" && result.writerRevoked) askAboutLostPhone(result);
+     * else await save({ data: result.data, base: result.base });
      * ```
      */
     syncAppData: saves.sync,
