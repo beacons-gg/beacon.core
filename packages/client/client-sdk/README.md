@@ -96,16 +96,25 @@ if (registry.appDataOrigins === undefined) {
   registry = serverRegistryReducer(registry, { type: "setAppData", origins: origins.slice(0, 2) });
 }
 
-const result = await client.syncAppData({
-  servers: selectAppDataServers(registry),
-  wallet,
-  name: "main",
-  local: saved.data, // null on a new phone
-  base: saved.base, // null until the first sync
-  store: AsyncStorage,
-  profile, // the newest profile your app holds
-  merge: ({ local, remote }) => mergeProgress(local, remote),
-});
+const sync = ({ data, base }, answered = false) =>
+  client.syncAppData({
+    servers: selectAppDataServers(registry),
+    wallet,
+    name: "main",
+    local: data, // null on a new phone
+    base, // null until the first sync
+    store: AsyncStorage,
+    profile, // the newest profile your app holds
+    merge: ({ local, remote, writerRevoked }) =>
+      writerRevoked && answered ? local : mergeProgress(local, remote, writerRevoked),
+  });
+
+let result = await sync(saved);
+if (result.status === "unsaved" && result.writerRevoked) {
+  // The only save is by a device the player revoked: their lost phone, or a thief.
+  const data = (await askPlayer(result)) ? result.data : newProgress();
+  result = await sync({ data, base: result.base }, true);
+}
 await store({ data: result.data, base: result.base }); // together, in one write
 ```
 
@@ -116,11 +125,20 @@ await store({ data: result.data, base: result.base }); // together, in one write
 - `merge` runs only when two devices changed the save apart. Return new data and throw for data your
   game can't read. Removed entries need a mark of their own, since a union brings them back.
 - Pass `profile` when you have one. The sync learns from it which devices the player has revoked, so a
-  new phone doesn't have to take a server's word for that.
-- `writerRevoked` marks a save by a device the player has revoked, such as a lost phone. Check what such
-  a save says before you use it. When your game can't read one, the status is `unreadable` and nothing
-  is written. Ask the player to update the game first, and sync with `skipUnreadable: true` when they
-  choose to go on without that save.
+  new phone doesn't have to take a server's word for that. The `store` remembers the revocations from
+  then on.
+- `writerRevoked` marks a save by a device the player has revoked. The save can be the last one from a
+  lost phone, or one a thief made.
+  - In `merge`, take only what you would also take from a thief. What you return becomes the player's
+    own save, and their other devices trust it.
+  - A new phone that finds no other save gets it as `data` with the status `unsaved`, and no save is
+    written. Look at `servers` first, since one that failed may have a save of the player's own. Then
+    ask the player and sync again with their choice, as above.
+  - That sync hands the same save to `merge`. Return `local` there, and keep the answer until a sync has
+    saved the data.
+  - When your game can't read one, the status is `unreadable` and nothing is written. Ask the player to
+    update the game first, and sync with `skipUnreadable: true` when they choose to go on without that
+    save.
 - A server's reply has its `limits`. By default a server keeps a save of up to 128 KiB hot, and a larger
   one can be written less often. Put data that is large and rarely changes in a save of its own with
   `use: "archive"`.

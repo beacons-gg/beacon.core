@@ -501,13 +501,26 @@ A record by a device that the account's profile revokes is never trusted:
   asks the player, who can go on without the save (`skipUnreadable`). The sync then replaces it, and
   still merges the saves it can read.
 
-When a new phone finds no other save, the sync returns the revoked device's save as it is and sets
-`writerRevoked` in the result.
+A new phone may find no other save than one by a revoked device. Sealing that save again would make it
+the new phone's own, and the player's other devices would then trust it. So the sync returns the save as
+it is and writes no save. The result has `writerRevoked` set and the status `unsaved`:
+
+- The game asks the player before it stores the data. Then it syncs again with the returned `base` and
+  either the save or the data of a new player. That sync hands the same save to `merge` and writes what
+  `merge` returns.
+- When there are several such saves the game gets one of them. The next sync hands each to `merge`.
+- A save of the player's own comes first. While no server sends that save the status is `unknown`. A
+  body that is damaged on each of them counts as no save.
+- The save of a server that didn't answer can't be known. The game reads `servers` in the result before
+  it asks.
+- The status is the same when the player deleted the save on another device and the deletion doesn't
+  include the revoked device's save. Deleting again removes that one too.
 
 The client takes the revocations from the newest profile that the account root signed. The profile
-still counts when the authorization of a device it lists has expired since. The base remembers that
-profile's version and its revocations, so a server can't bring a revoked device back with an older
-profile. A new phone has no such memory. Pass it the newest profile your app holds.
+still counts when the authorization of a device it lists has expired since. The device
+remembers that profile's version and its revocations, so a server can't bring a revoked device back with
+an older profile. The memory is in the base and in the SDK's `store`. A new phone has no such memory.
+Pass it the newest profile your app holds.
 
 ### 7.3 When every server is behind
 
