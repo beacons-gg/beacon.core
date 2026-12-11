@@ -329,8 +329,8 @@ export function isDeviceRevoked(profile: Pick<ProfileDoc, "revoked">, deviceDid:
  *
  * Removals and profiles share one version sequence. Pass a `version` higher than any profile the
  * account published, and publish any later profile at a higher version still. Take `host` from the
- * server's descriptor (`client.getDescriptor`), since a server refuses a removal made out to
- * another host.
+ * client SDK's `signingHost(entry)`. A server refuses a removal made out to another host, and a
+ * descriptor can give another server's name.
  *
  * Spec: `doc/spec/identity.md` §6.3.
  */

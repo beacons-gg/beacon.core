@@ -302,7 +302,7 @@ A player is an **account** (a root key and its `did:key`) with one or more **dev
 authorized by the root. Every write is an envelope signed by a device:
 
 ```ts
-signOpWithWallet(wallet, { op, room?, nonce, params, baseVersion?, game? }) // → OpEnvelope
+signOpWithWallet(wallet, { op, room?, host?, nonce, params, baseVersion?, game? }) // → OpEnvelope
 ```
 
 - `nonce` is a fresh ULID per op. **Retry with the same nonce**: the server records each op's result
@@ -310,6 +310,9 @@ signOpWithWallet(wallet, { op, room?, nonce, params, baseVersion?, game? }) // �
   op twice. A stable refusal is recorded too, so a corrected op needs a new nonce.
 - `issuedAt` must be within 5 minutes of the server's clock in either direction.
 - The optional `baseVersion` refuses the op `stale` if the room has changed since that version.
+- `host` names the server an op without a `room` is for, and another server refuses the op. Sign it
+  only for a server that lists `envelope:host`, and only when the name is the address you call. The
+  client SDK does this for you ([identity §5.4](spec/identity.md#54-the-server-a-request-is-for)).
 - `game` is your game's slug, and **every write must carry it** (section 5.6). The client SDK
   attaches it to everything it signs when you pass `game` to `createClient`.
 
@@ -462,6 +465,7 @@ and `disconnect()` then still ends only the one subscription.
     every policy field and value in section 3 and the operators in section 3.3. A rule operator
     that is a word names itself (`rule:if`); a symbol takes a word from `RULE_OPERATOR_NAMES`
     (`rule:mod` for `%`).
+  - `envelope:host`: the server takes the `host` of an op envelope (section 5.1).
 
 Ask before you rely on an addition:
 

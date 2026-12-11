@@ -3,10 +3,17 @@
  * socket.io-client out of the SDK, so this suite drives a fake socket by hand: fire `connect`, check
  * what the channel emitted.
  */
-import { formatUnderstands, type OpEnvelope } from "@beaconsgg/protocol-types";
+import { createWallet, verifyOp } from "@beaconsgg/identity";
+import {
+  ENVELOPE_HOST_MARKER,
+  formatUnderstands,
+  type OpEnvelope,
+} from "@beaconsgg/protocol-types";
 import { describe, expect, it, vi } from "vitest";
 import { createClient } from "../client";
 import { pushCells, type LiveConnect, type LiveSocket, type LiveSocketOptions } from "../live";
+import type { WireFetch, WireResponse } from "../transport";
+import { reply, signDescriptorFor } from "./fixtures";
 
 /** A socket whose events a test fires by hand, recording every emit. */
 class FakeSocket implements LiveSocket {
@@ -270,5 +277,103 @@ describe("the mailbox channel", () => {
 
     socket.fire("mail", { id: "m1" });
     expect(onMail).toHaveBeenCalledWith({ id: "m1" });
+  });
+
+  describe("given the wallet", () => {
+    const wallet = createWallet();
+    /** Subscribe at `https://mail.example`, whose descriptor `descriptor` answers. */
+    function subscribed(descriptor: () => Promise<WireResponse>, onReconnect?: () => void) {
+      const { connect, opened } = fakeConnect();
+      const fetch = vi.fn<WireFetch>(descriptor);
+      const client = createClient({ connect, fetch, game: "kites" });
+      client.subscribeMailbox("https://mail.example", wallet, () => {}, onReconnect);
+      const { socket } = opened[0]!;
+      const envelopes = () =>
+        socket.emitted.map(([, payload]) => (payload as { env: OpEnvelope }).env);
+      /** Answer the last subscribe, as the server does. */
+      const acknowledge = (answer: unknown) => socket.acks.at(-1)!(answer);
+      return { socket, envelopes, acknowledge };
+    }
+    const named = () =>
+      Promise.resolve(reply(signDescriptorFor("mail.example", [ENVELOPE_HOST_MARKER])));
+
+    it("signs each subscribe for the server, and lets the caller catch up after it", async () => {
+      const onReconnect = vi.fn(() => expect(envelopes()).toHaveLength(2));
+      const { socket, envelopes } = subscribed(named, onReconnect);
+      socket.fire("connect");
+      await vi.waitFor(() => expect(envelopes()).toHaveLength(1));
+      expect(onReconnect).not.toHaveBeenCalled();
+      socket.fire("connect");
+      await vi.waitFor(() => expect(onReconnect).toHaveBeenCalledTimes(1));
+      const [first, second] = envelopes();
+      expect(first).toMatchObject({ op: "mailbox.subscribe", host: "mail.example", game: "kites" });
+      expect(verifyOp(first!).ok).toBe(true);
+      expect(second!.nonce).not.toBe(first!.nonce);
+    });
+
+    it("subscribes without a host when the descriptor can't be read", async () => {
+      const { socket, envelopes } = subscribed(() => Promise.reject(new TypeError("offline")));
+      socket.fire("connect");
+      await vi.waitFor(() => expect(envelopes()).toHaveLength(1));
+      expect(envelopes()[0]).not.toHaveProperty("host");
+    });
+
+    it("signs it once more when the server changed and refuses the one it got", async () => {
+      const older = () => Promise.resolve(reply(signDescriptorFor("mail.example", ["mailbox"])));
+      let descriptor = named;
+      const onReconnect = vi.fn();
+      const { socket, envelopes, acknowledge } = subscribed(() => descriptor(), onReconnect);
+      socket.fire("connect");
+      await vi.waitFor(() => expect(envelopes()).toHaveLength(1));
+      acknowledge({ ok: true });
+      descriptor = older; // rolled back, which drops the socket
+      socket.fire("connect");
+      await vi.waitFor(() => expect(onReconnect).toHaveBeenCalledTimes(1));
+      acknowledge({ ok: false, error: "invalid" });
+      // Again for the mail that came before the second subscribe.
+      await vi.waitFor(() => expect(onReconnect).toHaveBeenCalledTimes(2));
+      expect(envelopes().map((env) => env.host)).toEqual([
+        "mail.example",
+        "mail.example",
+        undefined,
+      ]);
+    });
+
+    it("leaves another refusal, and one that signing again wouldn't change", async () => {
+      const { socket, envelopes, acknowledge } = subscribed(named);
+      socket.fire("connect");
+      await vi.waitFor(() => expect(envelopes()).toHaveLength(1));
+      acknowledge({ ok: false, error: "denied" });
+      acknowledge({ ok: false, error: "invalid" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(envelopes()).toHaveLength(1);
+    });
+
+    it("doesn't let the caller catch up after it ended the subscription", async () => {
+      const onReconnect = vi.fn();
+      const { socket, envelopes } = subscribed(named, onReconnect);
+      socket.fire("connect");
+      await vi.waitFor(() => expect(envelopes()).toHaveLength(1));
+      socket.fire("connect");
+      socket.disconnect();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(envelopes()).toHaveLength(1);
+      expect(onReconnect).not.toHaveBeenCalled();
+    });
+
+    it("leaves the subscribe to the next connect when the socket dropped meanwhile", async () => {
+      let answer: (res: WireResponse) => void = () => {};
+      const { socket, envelopes } = subscribed(
+        () => new Promise<WireResponse>((resolve) => (answer = resolve)),
+      );
+      socket.fire("connect");
+      socket.disconnect();
+      socket.fire("connect");
+      socket.disconnect();
+      socket.fire("connect");
+      answer(await named());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(envelopes()).toHaveLength(1); // for the connection that is up, not for each
+    });
   });
 });

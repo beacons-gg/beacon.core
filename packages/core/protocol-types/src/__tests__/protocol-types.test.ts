@@ -36,6 +36,7 @@ import {
   serverForHost,
   admittedGames,
   serviceCapabilities,
+  takesEnvelopeHost,
   type Media,
   type OpEnvelope,
 } from "../index";
@@ -254,11 +255,25 @@ describe("opEnvelopeSchema", () => {
     expect(opEnvelopeSchema.safeParse({ ...base, game: "Example" }).success).toBe(false);
     expect(opEnvelopeSchema.safeParse({ ...base, game: "" }).success).toBe(false);
   });
+
+  it("accepts an optional `host`, the server the op is for", () => {
+    const withHost = (host: string) => opEnvelopeSchema.safeParse({ ...base, host }).success;
+    expect(withHost("beacon.example:8443")).toBe(true);
+    expect(withHost("")).toBe(false);
+    expect(withHost("a".repeat(262))).toBe(false);
+  });
+
+  it("says whether a server takes the `host`", () => {
+    expect(takesEnvelopeHost(["mailbox", "envelope:host"])).toBe(true);
+    expect(takesEnvelopeHost(["mailbox"])).toBe(false);
+    expect(takesEnvelopeHost(undefined)).toBe(false);
+  });
 });
 
 describe("serviceCapabilities — operator opt-ins, minus the protocol markers", () => {
   it("drops the markers and keeps the services", () => {
-    expect(serviceCapabilities(["mailbox", "media", "game:example"])).toEqual(["mailbox", "media"]);
+    const capabilities = ["mailbox", "media", "game:example", "envelope:host"];
+    expect(serviceCapabilities(capabilities)).toEqual(["mailbox", "media"]);
   });
 
   it("reports no services for a server advertising only markers", () => {

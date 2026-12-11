@@ -36,7 +36,7 @@ destructure them and export them again under its own names. The client covers th
 - signed writes: `sendOp`, `sendOpWithRetry`, `postSigned`, `placeRoom`, `reportScout`,
   `cancelScout`, `putMedia` and `proposePlace` (`sendOpWithRetry` retries with the same nonce);
 - the platform reads: `getDescriptor`, `discoverCells`, `resolveRoom`, geocoding and places;
-- the mailbox operations and the handshake envelope;
+- the mailbox operations;
 - changing, fetching and removing a profile (see [The player's profile](#the-players-profile));
 - private saves: `syncAppData`, `deleteAppData` and the rest of the next section;
 - `requestAccess` and `fetchAccess`, to ask to join a server at the `request` level and to read
@@ -202,8 +202,18 @@ throwing calls for them:
 - `verifyServer` is the strict twin of `addServer` and saves a server the same way. `verifyServer`
   throws the same errors, or a plain `Error` for a descriptor that fails its check. A console that
   reaches a server by an internal address passes `{ keepAddress: true }` to keep that address.
-- `sign` returns an envelope without sending the envelope, for a route whose body the client doesn't
-  carry.
+- `signFor(server, wallet, intent)` returns an envelope for one server without sending the envelope, for
+  a route whose body the client doesn't carry. `sign` does the same without naming a server.
+
+A signed call without a room names its server in the envelope, so that another server can tell the
+request isn't for it. The client does that for a server that takes the field and is called by its own
+name (identity spec §5.4):
+
+- The client reads the server's descriptor before the first such call and keeps what it says for 10
+  minutes. `addServer` and `verifyServer` count as that read.
+- A server that was updated in between can refuse the call as `invalid`. The client then reads the
+  descriptor again and sends the call once more when that changes what it signs.
+- A profile removal names its server too. Take the name from `signingHost(entry)`.
 
 The package also exports the decoders behind these calls. `parseOrThrow` decodes a body, `on404`
 turns a 404 into a fallback and `fieldIssues` splits a 400 into refusals per field. `on404` turns

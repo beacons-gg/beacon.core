@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { readVariant } from "./read";
-import { didKeySchema, httpUrlSchema, isoTimestampSchema, ulidSchema } from "./primitives";
+import {
+  didKeySchema,
+  hostSchema,
+  httpUrlSchema,
+  isoTimestampSchema,
+  ulidSchema,
+} from "./primitives";
 
 // Backup and restore (beacon.server `doc/spec/admin-api.md` §3): an admin-only job that writes a
 // server's whole state to an S3 prefix, and the same job in reverse on another server. Like the
@@ -199,7 +205,7 @@ export const backupManifestSchema = z
   .object({
     format: z.number().int().positive(),
     createdAt: isoTimestampSchema,
-    host: z.string().min(1).max(261),
+    host: hostSchema,
     did: didKeySchema,
     /** The last migration applied when the backup was taken. */
     schemaVersion: z.number().int().positive(),

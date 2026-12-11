@@ -8,6 +8,7 @@
  * hands in socket.io-client's `io`, or a test double. The map's viewport-filter rules are pure and
  * live in ./liveApply.ts; ordering a room's deltas is the caller's (see `subscribeRoom`).
  */
+import type { LinkedWallet } from "@beaconsgg/identity";
 import {
   cellsSubscribeSchema,
   formatUnderstands,
@@ -67,7 +68,18 @@ export interface LiveConfig {
   connect: LiveConnect | undefined;
   understands: readonly string[] | undefined;
   game: string | undefined;
+  /** Sign a `mailbox.subscribe` for the server at an origin. */
+  signSubscribe(server: string, wallet: LinkedWallet): Promise<OpEnvelope>;
+  /** Sign one again that the server refused as `invalid`, or nothing when that would change nothing. */
+  signSubscribeAgain(
+    server: string,
+    wallet: LinkedWallet,
+    refused: OpEnvelope,
+  ): Promise<OpEnvelope | undefined>;
 }
+
+/** What a server acknowledges a control message with, as far as this build reads it. */
+type Ack = { ok?: unknown; error?: unknown } | undefined;
 
 /** The socket subscriptions, bound to one client's socket factory and declaration. */
 export function liveChannel(config: LiveConfig) {
@@ -113,7 +125,7 @@ export function liveChannel(config: LiveConfig) {
     onReconnect?: () => void,
   ): LiveSocket {
     const socket = open(origin);
-    onEveryConnect(socket, () => socket.emit("subscribe", { room: roomId }), onReconnect);
+    onEveryConnect(socket, () => void socket.emit("subscribe", { room: roomId }), onReconnect);
     socket.on("delta", onDelta);
     return socket;
   }
@@ -140,7 +152,7 @@ export function liveChannel(config: LiveConfig) {
           onRefused?.(cells);
           return;
         }
-        socket.emit("setCells", { cells }, (ack: { ok?: unknown } | undefined) => {
+        socket.emit("setCells", { cells }, (ack: Ack) => {
           if (ack?.ok === false) onRefused?.(cells);
         });
       },
@@ -155,17 +167,31 @@ export function liveChannel(config: LiveConfig) {
   // account's private room. Only mail sent while subscribed is pushed; `onReconnect` is the
   // caller's `mailbox.fetch` catch-up.
   function subscribeMailbox(
-    host: string,
-    buildSubscribe: () => OpEnvelope,
+    server: string,
+    subscriber: LinkedWallet | (() => OpEnvelope),
     onMail: (message: MailboxMessage) => void,
     onReconnect?: () => void,
   ): LiveSocket {
-    const socket = open(`${host}/mailbox`);
-    onEveryConnect(
-      socket,
-      () => socket.emit("mailbox:subscribe", { env: buildSubscribe() }),
-      onReconnect,
-    );
+    const socket = open(`${server}/mailbox`);
+    if (typeof subscriber === "function") {
+      const subscribe = () => void socket.emit("mailbox:subscribe", { env: subscriber() });
+      onEveryConnect(socket, subscribe, onReconnect);
+    } else {
+      const onConnect = async (stillUp: () => boolean): Promise<void> => {
+        const env = await config.signSubscribe(server, subscriber);
+        if (!stillUp()) return;
+        socket.emit("mailbox:subscribe", { env }, (ack: Ack) => {
+          if (ack?.ok === false && ack.error === "invalid") void subscribeAgain(env, stillUp);
+        });
+      };
+      const subscribeAgain = async (refused: OpEnvelope, stillUp: () => boolean): Promise<void> => {
+        const env = await config.signSubscribeAgain(server, subscriber, refused);
+        if (env === undefined || !stillUp()) return;
+        socket.emit("mailbox:subscribe", { env });
+        onReconnect?.(); // what arrived before this subscribe was not pushed
+      };
+      onEveryConnect(socket, onConnect, onReconnect);
+    }
     socket.on("mail", onMail);
     return socket;
   }
@@ -195,14 +221,24 @@ export function liveChannel(config: LiveConfig) {
 /**
  * Run `onConnect` on the first connect AND every reconnect, and `onReconnect` on reconnects only.
  * The three channels share this shape: re-declare what the socket is for, then let the caller
- * recover whatever it missed while the connection was down.
+ * recover whatever it missed while the connection was down. What the caller reads then has to come
+ * after the declaration, so an `onConnect` that returns a promise is waited for. `stillUp` says
+ * whether its connection is the current one: after a drop or a `disconnect()` there is nothing left
+ * to declare or to recover, and the next connect does both.
  */
-function onEveryConnect(socket: LiveSocket, onConnect: () => void, onReconnect?: () => void): void {
-  let hasConnected = false;
+function onEveryConnect(
+  socket: LiveSocket,
+  onConnect: (stillUp: () => boolean) => void | Promise<void>,
+  onReconnect?: () => void,
+): void {
+  let connects = 0;
   socket.on("connect", () => {
-    onConnect();
-    if (hasConnected) onReconnect?.();
-    hasConnected = true;
+    const nth = ++connects;
+    const stillUp = () => socket.connected && nth === connects;
+    const declared = onConnect(stillUp);
+    if (nth === 1 || onReconnect === undefined) return;
+    if (declared === undefined) onReconnect();
+    else void declared.then(() => void (stillUp() && onReconnect()));
   });
 }
 

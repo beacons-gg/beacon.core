@@ -137,6 +137,19 @@ const placeOp: UnsignedOpEnvelope = {
   },
 };
 
+/** An op without a room, made out to one server by that server's `host`. */
+const opWithHost: UnsignedOpEnvelope = {
+  op: "mailbox.fetch",
+  host: "beacon.example",
+  actor: account.did,
+  device: device.did,
+  auth: authorization,
+  game: "example",
+  nonce: "01K52A7Q3V9M8XH2B6T4R0N1ZP",
+  issuedAt: "2026-09-14T12:00:00.000Z",
+  params: {},
+};
+
 const descriptorBody: ServerDescriptorBody = {
   host: "beacon.example",
   key: account.did,
@@ -238,6 +251,16 @@ export const SIGNING_VECTORS: readonly SigningVector[] = [
     signingInput:
       '{"actor":"did:key:z6MkkP2KwSLsFRvob7BvvHW1HS689YhD4bRofDGH541P3CN9","auth":{"account":"did:key:z6MkkP2KwSLsFRvob7BvvHW1HS689YhD4bRofDGH541P3CN9","authorizes":"did:key:z6MkvA7BbUeaH9b8DNGnb7NJaCufAXF6ykkBbRKbxYwUcRXP","issued":"2026-09-14T00:00:00.000Z","sig":"qCcALcsUqryXF7IPiXh48QJ28K6XwqvVFbScUBLm91YUz8OFf1mY-kE1f8WzEVXaJReNA6s64lZEZ7XCcJnpBA"},"device":"did:key:z6MkvA7BbUeaH9b8DNGnb7NJaCufAXF6ykkBbRKbxYwUcRXP","game":"example","issuedAt":"2026-09-14T12:00:00.000Z","nonce":"01K52A7Q3V9M8XH2B6T4R0N1ZN","op":"place","params":{"location":{"lat":37.7749,"lng":-122.4194},"mintedBy":{"id":"did:key:z6MkkP2KwSLsFRvob7BvvHW1HS689YhD4bRofDGH541P3CN9","sig":"WddezLciecSn7BZpHkIcdbgAu_G2ys7h1-NBMsHUpi29cftuzTAKFesPrnn1PE_rIzQWAFWeaVRzd6i1EiOfCg"},"policy":{"claimTtl":"7d","maxContributors":4,"ops":{"contribute":{"max":1,"role":"contributor"}},"type":"box"},"type":"box","unique":"01K52A7Q3V9M8XH2B6T4R0N1ZG"}}',
     sig: "yqraq5IWkFblT0Hz04DW-HNdtA2deD1lQ9zgDBpI0J_la7X4kFzCB5BQZh2mqa4yoPRdEPllkpvH4f1rSMZFAA",
+  },
+  {
+    name: "op with a host",
+    kind: "op",
+    signer: device.did,
+    input: opWithHost,
+    signed: opWithHost,
+    signingInput:
+      '{"actor":"did:key:z6MkkP2KwSLsFRvob7BvvHW1HS689YhD4bRofDGH541P3CN9","auth":{"account":"did:key:z6MkkP2KwSLsFRvob7BvvHW1HS689YhD4bRofDGH541P3CN9","authorizes":"did:key:z6MkvA7BbUeaH9b8DNGnb7NJaCufAXF6ykkBbRKbxYwUcRXP","issued":"2026-09-14T00:00:00.000Z","sig":"qCcALcsUqryXF7IPiXh48QJ28K6XwqvVFbScUBLm91YUz8OFf1mY-kE1f8WzEVXaJReNA6s64lZEZ7XCcJnpBA"},"device":"did:key:z6MkvA7BbUeaH9b8DNGnb7NJaCufAXF6ykkBbRKbxYwUcRXP","game":"example","host":"beacon.example","issuedAt":"2026-09-14T12:00:00.000Z","nonce":"01K52A7Q3V9M8XH2B6T4R0N1ZP","op":"mailbox.fetch","params":{}}',
+    sig: "74Hg7z7ZInqF-B2CMfv4ix3J6b2pF_97Pqvw0qG56ajh-wlSvAS84TAjlp9W27ZVtX0HuflvnjlOLuQTUFEuAw",
   },
 
   // ── provenance (`mintedBy`): the signed object is `{ ...birthFields, minter }` ──

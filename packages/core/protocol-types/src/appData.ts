@@ -1,7 +1,13 @@
 import { z } from "zod";
 import { deviceAuthorizationSchema, proofSchema } from "./identity";
 import { opEnvelopeSchema } from "./op";
-import { didKeySchema, gameSlugSchema, isoTimestampSchema, signatureSchema } from "./primitives";
+import {
+  didKeySchema,
+  gameSlugSchema,
+  hostSchema,
+  isoTimestampSchema,
+  signatureSchema,
+} from "./primitives";
 import { absentOnRead, readAsOnRead, readVariant } from "./read";
 
 // App data wire shapes (`doc/spec/app-data.md`): a game's private saves for each player, encrypted
@@ -70,8 +76,6 @@ const SEALED_KEY_RE = /^[A-Za-z0-9_-]{64}$/;
  * 1,536 bytes, and the nonce, the tag and base64url bring that to 2,102 characters.
  */
 const MAX_SEALED_SERVERS_LEN = 2400;
-/** The `host` of a server's descriptor: a DNS name of up to 253 characters and a port. */
-const hostSchema = z.string().min(1).max(261);
 
 /** Validates a sha256 as base64url without padding: exactly 43 characters. */
 export const appDataHashSchema = z.string().regex(BYTES_32_RE, "expected a sha256 in base64url");

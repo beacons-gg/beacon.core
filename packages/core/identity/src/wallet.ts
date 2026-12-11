@@ -124,6 +124,12 @@ export interface OpIntent {
   params: Record<string, unknown>;
   /** The `unique@host` id of the room the op acts on, for a room op. */
   room?: GlobalId;
+  /**
+   * The server the op is for, for an op without a `room`: the `host` of its descriptor. Sign it only
+   * for a server that takes it (`takesEnvelopeHost`), and only when that host is the address you send
+   * the op to.
+   */
+  host?: string;
   /** When the op was signed, as an ISO 8601 timestamp. Defaults to now. */
   issuedAt?: IsoTimestamp;
   /** The room version the op expects. The server refuses the op as `stale` when the room changed. */
@@ -152,6 +158,7 @@ export function signOpWithWallet(wallet: LinkedWallet, intent: OpIntent): OpEnve
     issuedAt: intent.issuedAt ?? new Date().toISOString(),
     params: intent.params,
     ...(intent.room !== undefined ? { room: intent.room } : {}),
+    ...(intent.host !== undefined ? { host: intent.host } : {}),
     ...(intent.baseVersion !== undefined ? { baseVersion: intent.baseVersion } : {}),
     ...(intent.game !== undefined ? { game: intent.game } : {}),
   };

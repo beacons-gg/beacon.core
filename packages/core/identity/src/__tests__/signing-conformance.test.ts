@@ -113,7 +113,7 @@ function signAndVerify(vector: SigningVector): { sig: string; verified: boolean 
       const env = signOp(vector.input, device.root.privateKey);
       // The wallet is how every app signs, so it must assemble the same envelope. The intent is
       // spelled out because a parsed envelope's optionals admit `undefined` and `OpIntent`'s do not.
-      const { op, nonce, params, issuedAt, room, baseVersion, game } = vector.input;
+      const { op, nonce, params, issuedAt, room, host, baseVersion, game } = vector.input;
       const wallet = {
         account,
         device: { key: device.root, did: device.did },
@@ -125,6 +125,7 @@ function signAndVerify(vector: SigningVector): { sig: string; verified: boolean 
         params,
         issuedAt,
         ...(room !== undefined ? { room } : {}),
+        ...(host !== undefined ? { host } : {}),
         ...(baseVersion !== undefined ? { baseVersion } : {}),
         ...(game !== undefined ? { game } : {}),
       };

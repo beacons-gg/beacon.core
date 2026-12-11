@@ -102,6 +102,7 @@ covers and who runs it. `GET /server/descriptor` returns it:
 - **`capabilities`** holds two kinds of entry. Service capabilities are bare words an operator turns
   on: `mailbox`, `media`, `geocode`, `places` and `places-proposals`. Protocol markers are namespaced.
   A server lists `game:<slug>` once for each game the operator admits. An op beyond the baseline is listed as `op:<name>`. `access:members` says the server enforces `accessLevel`.
+  `envelope:host` says the server takes the `host` of an op envelope ([identity §5.4](identity.md#54-the-server-a-request-is-for)).
   A policy feature is listed as `policy:<feature>` and a rule operator as `rule:<name>`. No `game:` entry means the server is open to
   every game. `serviceCapabilities` and `admittedGames` split the list.
 

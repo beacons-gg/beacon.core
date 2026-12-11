@@ -75,7 +75,7 @@ import { appDataCalls, type AppDataCallOptions, type AppDataPutInput } from "./a
 import { appDataSync } from "./appDataSync";
 import { toBase64 } from "./base64";
 import { profileUpdate } from "./profileUpdate";
-import { ID_HOST_RE, normalizeServerUrl, type ServerEntry } from "./servers";
+import { ID_HOST_RE, isHostAt, normalizeServerUrl, type ServerEntry } from "./servers";
 import {
   answerOrAbsent,
   answerOrRefusal,
@@ -95,6 +95,7 @@ import {
   type WireFetch,
   type WireResponse,
 } from "./transport";
+import { hostLookup } from "./hostLookup";
 import { liveChannel, type LiveConnect } from "./live";
 
 /**
@@ -383,6 +384,25 @@ export interface VerifyServerOptions {
   keepAddress?: boolean;
 }
 
+/** The parts of an op you choose for `client.signFor`, `client.postSigned` and the other signed calls. */
+export interface SignIntent {
+  /** The op name, such as `mailbox.fetch`. */
+  op: string;
+  /** The op's params. */
+  params: Record<string, unknown>;
+  /** A ULID. Pass the first attempt's to retry an op whose reply was lost. Defaults to a new one. */
+  nonce?: string;
+}
+
+/** How a signed op goes out, when not as the bare envelope with the usual headers. */
+interface SendOptions {
+  headers?: Record<string, string>;
+  /** The body to POST for an envelope, for a route that takes more than the envelope. */
+  bodyOf?: (env: OpEnvelope) => unknown;
+}
+
+const MAILBOX_SUBSCRIBE: SignIntent = { op: "mailbox.subscribe", params: {} };
+
 /**
  * Create the client your game uses to talk to Beacon servers. Create one client per app.
  *
@@ -435,18 +455,71 @@ export function createClient(config: ClientConfig = {}) {
    * Sign `intent`: a fresh ULID nonce unless one is pinned, and this client's game slug. Every
    * signed envelope the client produces comes from here, so every write names its game.
    */
-  function signFor(
+  function sign(
     wallet: LinkedWallet,
-    intent: { op: string; room?: string; params: Record<string, unknown>; nonce?: string },
+    intent: SignIntent & { room?: string; host?: string | undefined },
     named: { game?: string } = game,
   ): OpEnvelope {
     return signOpWithWallet(wallet, {
       op: intent.op,
       ...(intent.room !== undefined ? { room: intent.room } : {}),
+      ...(intent.host !== undefined ? { host: intent.host } : {}),
       nonce: intent.nonce ?? ulid(),
       ...named,
       params: intent.params,
     });
+  }
+
+  const hosts = hostLookup({
+    // Limited for a client without a timeout too: every signed call to the server waits for this, so
+    // one read that hangs would hold up all of them.
+    readDescriptor: (server) =>
+      inTime(server, timeoutMs ?? REQUEST_TIMEOUT_MS, async (signal) => {
+        const url = `${trimUrl(server)}/server/descriptor`;
+        const res = await request(url, signal ? { signal } : {}, null);
+        return res.ok ? await res.json().catch(() => undefined) : undefined;
+      }),
+    now,
+  });
+
+  /** {@link sign} for an op without a `room`, made out to `server` when the server takes that. */
+  async function signFor(
+    server: string,
+    wallet: LinkedWallet,
+    intent: SignIntent,
+  ): Promise<OpEnvelope> {
+    return sign(wallet, { ...intent, host: await hosts.hostFor(server) });
+  }
+
+  /**
+   * `refused` signed again, with its nonce, when the server's descriptor has changed since: another
+   * version of the server may take no `host`, or have another name. Otherwise nothing.
+   */
+  async function signAgain(
+    server: string,
+    wallet: LinkedWallet,
+    intent: SignIntent,
+    refused: OpEnvelope,
+  ): Promise<OpEnvelope | undefined> {
+    const changed = await hosts.changedFrom(server, refused.host);
+    return changed && sign(wallet, { ...intent, nonce: refused.nonce, ...changed });
+  }
+
+  /** Sign `intent` for `server` and POST the body `bodyOf` makes of it, as {@link signAgain} says. */
+  async function sendSigned(
+    server: string,
+    path: string,
+    wallet: LinkedWallet,
+    intent: SignIntent,
+    { headers, bodyOf = (env) => env }: SendOptions = {},
+  ): Promise<WireResponse> {
+    const url = routeUrl(server, path);
+    const send = (env: OpEnvelope) => request(url, jsonPost(bodyOf(env), headers));
+    const env = await signFor(server, wallet, intent);
+    const res = await send(env);
+    // A server refuses the `host` as 400 before it does anything, so the op can be sent again.
+    const again = res.status === 400 ? await signAgain(server, wallet, intent, env) : undefined;
+    return again ? send(again) : res;
   }
 
   // The shared shape behind the placement, mailbox, scout and places routes: a signed envelope
@@ -455,10 +528,9 @@ export function createClient(config: ClientConfig = {}) {
     server: string,
     path: string,
     wallet: LinkedWallet,
-    intent: { op: string; params: Record<string, unknown>; nonce?: string },
+    intent: SignIntent,
   ): Promise<T> {
-    const url = routeUrl(server, path);
-    return jsonOrThrow(await request(url, jsonPost(signFor(wallet, intent))));
+    return jsonOrThrow(await sendSigned(server, path, wallet, intent));
   }
 
   // Same-nonce retry is the server's replay rule (beacon.server `doc/spec/room-operation.md` §6.2).
@@ -481,7 +553,7 @@ export function createClient(config: ClientConfig = {}) {
     intent: { op: string; params: Record<string, unknown>; nonce?: string },
     headers?: Record<string, string>,
   ): Promise<OpResult> {
-    const env = signFor(wallet, { ...intent, room });
+    const env = sign(wallet, { ...intent, room });
     const url = `${trimUrl(server)}/rooms/${encodeURIComponent(room)}/ops`;
     return jsonOrThrow(await request(url, jsonPost(env, headers)));
   }
@@ -554,12 +626,10 @@ export function createClient(config: ClientConfig = {}) {
     wallet: LinkedWallet,
     media: { hash: string; type: string; size: number; base64: string },
   ): Promise<MediaPutResult> {
-    const env = signFor(wallet, {
-      op: "media.put",
-      params: { hash: media.hash, type: media.type, size: media.size },
-    });
+    const params = { hash: media.hash, type: media.type, size: media.size };
+    const bodyOf = (env: OpEnvelope) => ({ env, data: media.base64 });
     return jsonOrThrow(
-      await request(`${trimUrl(server)}/media`, jsonPost({ env, data: media.base64 })),
+      await sendSigned(server, "/media", wallet, { op: "media.put", params }, { bodyOf }),
     );
   }
 
@@ -575,10 +645,9 @@ export function createClient(config: ClientConfig = {}) {
     server: string,
     path: string,
     wallet: LinkedWallet,
-    intent: { op: string; params: Record<string, unknown>; nonce?: string },
+    intent: SignIntent,
   ): Promise<T> {
-    const url = routeUrl(server, path);
-    return parseOrThrow(await request(url, jsonPost(signFor(wallet, intent), JSON_ACCEPT)));
+    return parseOrThrow(await sendSigned(server, path, wallet, intent, { headers: JSON_ACCEPT }));
   }
 
   // Bytes are hashed, never signed: the hash in the signed params is the integrity link.
@@ -589,9 +658,10 @@ export function createClient(config: ClientConfig = {}) {
     intent: { op: string; params: Record<string, unknown> },
     dataBase64: string,
   ): Promise<T> {
-    const url = routeUrl(server, path);
-    const body = jsonPost({ env: signFor(wallet, intent), data: dataBase64 }, JSON_ACCEPT);
-    return parseOrThrow(await request(url, body));
+    const bodyOf = (env: OpEnvelope) => ({ env, data: dataBase64 });
+    return parseOrThrow(
+      await sendSigned(server, path, wallet, intent, { headers: JSON_ACCEPT, bodyOf }),
+    );
   }
 
   async function verifyServer(
@@ -610,6 +680,7 @@ export function createClient(config: ClientConfig = {}) {
       options.keepAddress === true
         ? { origin, descriptor }
         : await canonicalOrigin(origin, descriptor);
+    hosts.learn(found.origin, found.descriptor);
     return { ...found, verified: true };
   }
 
@@ -821,8 +892,7 @@ export function createClient(config: ClientConfig = {}) {
     intent: { op: string; params: Record<string, unknown> },
     schema: ReadSchema<T>,
   ): Promise<T> {
-    const url = routeUrl(server, path);
-    const res = await request(url, jsonPost(signFor(wallet, intent)));
+    const res = await sendSigned(server, path, wallet, intent);
     return answerOrRefusal<T, T>(res, (body) => {
       const read = schema.safeParse(body);
       return read.success ? read.data : undefined;
@@ -903,9 +973,16 @@ export function createClient(config: ClientConfig = {}) {
   }
 
   // `doc/spec/mailbox-client.md` §8. Kept beside the REST mailbox ops so every mailbox op name and
-  // the fresh-nonce rule live in one place; the socket stays identity-free by taking a thunk.
+  // the fresh-nonce rule live in one place.
   function buildMailboxSubscribe(wallet: LinkedWallet): OpEnvelope {
-    return signFor(wallet, { op: "mailbox.subscribe", params: {} });
+    return sign(wallet, MAILBOX_SUBSCRIBE);
+  }
+
+  // Rejects only when the wallet can't sign: the socket is open by now, and an envelope without a
+  // host still subscribes.
+  async function signMailboxSubscribe(server: string, wallet: LinkedWallet): Promise<OpEnvelope> {
+    const host = await hosts.hostFor(server).catch(() => undefined);
+    return sign(wallet, { ...MAILBOX_SUBSCRIBE, host });
   }
 
   async function publishProfile(server: string, profile: ProfileDoc): Promise<ProfileWriteResult> {
@@ -916,6 +993,8 @@ export function createClient(config: ClientConfig = {}) {
     server: string,
     removal: ProfileRemoval,
   ): Promise<ProfileWriteResult> {
+    // Good on the server it names, so no other gets it. The answer is the one that server would give.
+    if (!isHostAt(removal.host, server)) return { ok: false, error: "invalid" };
     return profileWrite(await request(`${trimUrl(server)}/profiles/remove`, jsonPost(removal)));
   }
 
@@ -992,7 +1071,7 @@ export function createClient(config: ClientConfig = {}) {
   // `doc/spec/app-data.md`. The calls sign one request each, and the sync is built on them.
   const appData = appDataCalls({
     request,
-    sign: (wallet, intent, slug) => signFor(wallet, intent, { game: slug }),
+    sign: (wallet, intent, slug) => sign(wallet, intent, { game: slug }),
     game: config.game,
     timeoutMs,
   });
@@ -1013,6 +1092,9 @@ export function createClient(config: ClientConfig = {}) {
     connect: config.connect,
     understands: config.understands,
     game: config.game,
+    signSubscribe: signMailboxSubscribe,
+    signSubscribeAgain: (server, wallet, refused) =>
+      signAgain(server, wallet, MAILBOX_SUBSCRIBE, refused),
   });
 
   return {
@@ -1020,11 +1102,31 @@ export function createClient(config: ClientConfig = {}) {
      * Sign an op without sending it, for a route whose body the client does not build. An example
      * is a binary upload with the envelope in a header.
      *
-     * The envelope gets a new nonce unless `intent.nonce` is set, and this client's game slug.
+     * The envelope gets a new nonce unless `intent.nonce` is set, and this client's game slug. Use
+     * {@link signFor} for an op without a `room`, so the envelope names the server it is for.
      *
      * @returns The signed envelope.
      */
-    sign: signFor,
+    sign,
+    /**
+     * Sign an op for one server without sending it, for a route whose body the client does not build
+     * and an op that names no room.
+     *
+     * The envelope is {@link sign}'s, with the server's `host` when the server takes the field
+     * (`takesEnvelopeHost`) and the name is the address you call ({@link signingHost}). The client
+     * reads the server's descriptor for this and keeps what it says for 10 minutes. The other signed
+     * calls do the same.
+     *
+     * A server that was updated in between can refuse the envelope as `invalid`. The other signed calls
+     * then read the descriptor again and send the op once more. Call {@link verifyServer} and then
+     * `signFor` again to do that yourself.
+     *
+     * @param server - The origin you send the envelope to.
+     * @returns The signed envelope.
+     * @throws A fault ({@link isFault}) when the server can't be reached: {@link RequestTimeoutError}
+     * or {@link NetworkError}.
+     */
+    signFor,
     /**
      * Sign an op and POST the envelope to `path` on `server`, for a signed route the client has no
      * method for.
@@ -1443,9 +1545,10 @@ export function createClient(config: ClientConfig = {}) {
     /**
      * Sign the subscription for the live mailbox channel.
      *
-     * Pass `() => client.buildMailboxSubscribe(wallet)` to `client.subscribeMailbox`, which signs a
-     * new subscription on each connect. The envelope carries this client's game slug, so the socket
-     * receives only this game's mail.
+     * The envelope carries this client's game slug, so the socket receives only this game's mail.
+     *
+     * @deprecated Pass the wallet to `client.subscribeMailbox` instead, which signs a subscription
+     * that names the server. Leaves in 3.0.0 at the earliest.
      */
     buildMailboxSubscribe,
     /**
@@ -1491,8 +1594,8 @@ export function createClient(config: ClientConfig = {}) {
     /**
      * Ask `server` to drop the player's published profile with `POST /profiles/remove`.
      *
-     * Build the removal with `buildProfileRemoval` from `@beaconsgg/identity`, made out to the
-     * server's `host` and at a version above every profile the player published. The server keeps
+     * Build the removal with `buildProfileRemoval` from `@beaconsgg/identity`, made out to the host
+     * that `signingHost` returns and at a version above every profile the player published. The server keeps
      * only the account, the version and the revoked devices, and `fetchProfile` then answers `null`.
      * Publish a profile at a higher version to bring it back. Sending the same removal again
      * answers `{ ok: true }`, so retry it after a fault.
@@ -1500,7 +1603,8 @@ export function createClient(config: ClientConfig = {}) {
      * @returns `{ ok: true }`, or `{ ok: false, error }` with the server's refusal code: `stale`
      * (409) with the held `version` when the server holds the same or a newer version, `invalid`
      * (400) for a bad signature or a removal made out to another host, and `unknownRoute` (404)
-     * from a server that predates profile removal.
+     * from a server that predates profile removal. A removal whose `host` isn't the address in
+     * `server` is answered `invalid` here and not sent.
      * @throws {@link ApiError} with the code `writeLocked` from a locked server, and a fault
      * ({@link isFault}), as from {@link publishProfile}.
      */
@@ -1727,12 +1831,15 @@ export function createClient(config: ClientConfig = {}) {
     /**
      * Open a socket to the player's mailbox host and call `onMail` with each message as it arrives.
      *
-     * Pass `() => client.buildMailboxSubscribe(wallet)` as `buildSubscribe`: the socket signs a new
-     * subscription on each connect, so only the account owner receives the mail. Only mail sent
-     * while the socket is connected arrives here. `onReconnect` runs after each reconnect, but not
-     * after the first connect: call `client.fetchMail` there to catch up.
+     * Pass the player's wallet: the socket signs a new subscription on each connect, so only the
+     * account owner receives the mail, and only this client's game's. Only mail sent while the socket
+     * is connected arrives here. `onReconnect` runs after each reconnect, and after the socket had to
+     * sign its subscription a second time, but not after an ordinary first connect. Call
+     * `client.fetchMail` there to catch up.
      *
-     * @param host - The origin of the player's mailbox host, from `selectMailboxHost`.
+     * @param server - The origin of the player's mailbox host, from `selectMailboxHost`.
+     * @param subscriber - The wallet. A function that returns a signed subscription still works, for
+     * a game written before 1.11.0.
      * @returns A handle for this subscription: `disconnect()` ends it, and `connected` is `true`
      * while its socket is connected. Only those two members are promised. A later release may share
      * one socket between the subscriptions to a server, and `disconnect()` then still ends only this

@@ -200,7 +200,8 @@ the networked part of revocation and works on a best effort basis.
 
 `buildProfileRemoval(account, { version, host })` signs the player's request that the server at
 `host` drop the published profile. Send the removal with `client.removeProfile`. Take `host` from
-the server's descriptor, since a server refuses a removal made out to another host. Removals and
+the client SDK's `signingHost(entry)`, since a server refuses a removal made out to another host and
+a descriptor can give another server's name. Removals and
 profiles share one version sequence, so pass a version above every profile the account published.
 
 `acceptProfileRemoval(current, removal, host)` is the server's check. The result is

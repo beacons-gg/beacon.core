@@ -59,9 +59,9 @@ import {
   type IsoTimestamp,
   type ProfileDoc,
 } from "@beaconsgg/protocol-types";
-import { appDataHost, type AppDataCallOptions, type AppDataCalls } from "./appData";
+import { type AppDataCallOptions, type AppDataCalls } from "./appData";
 import { fromBase64, toBase64 } from "./base64";
-import type { ServerEntry } from "./servers";
+import { signingHost, type ServerEntry } from "./servers";
 import { ApiError, isFault } from "./transport";
 
 /** How many times a sync starts again after another device wrote in between. */
@@ -851,7 +851,7 @@ export function appDataSync(deps: AppDataSyncDeps) {
       memory && readProfile(memory.store, memory.save),
       // Only a server that may hear the account's name is asked for its profile.
       ...servers
-        .filter((s) => appDataHost(s) !== null)
+        .filter((s) => signingHost(s) !== null)
         .map((s) => deps.fetchProfile(s.origin, account)),
     ]);
     const based = memory?.base?.profile;
@@ -888,7 +888,7 @@ export function appDataSync(deps: AppDataSyncDeps) {
     names?: readonly AppDataName[],
   ): Promise<Asked> {
     const { origin } = entry;
-    const host = appDataHost(entry);
+    const host = signingHost(entry);
     if (host === null) return { origin, ok: false, error: "unverified" };
     const answer = await reported(origin, () => calls.check(entry, wallet, names, { game }));
     return answer.ok ? { ok: true, entry, host, answer } : answer;
@@ -1431,7 +1431,7 @@ export function appDataSync(deps: AppDataSyncDeps) {
     const reports = await Promise.all(
       input.servers.map(async (entry): Promise<AppDataServerReport> => {
         const { origin } = entry;
-        if (appDataHost(entry) === null) return { origin, ok: false, error: "unverified" };
+        if (signingHost(entry) === null) return { origin, ok: false, error: "unverified" };
         const answer = await reported(origin, () => calls.deleteAll(entry, input.wallet, { game }));
         return answer.ok ? { origin, ok: true } : answer;
       }),

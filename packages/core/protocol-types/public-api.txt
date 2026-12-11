@@ -226,6 +226,7 @@
 . value BASELINE_RULE_OPERATORS
 . value CONTRIB_LICENSE_TERMS
 . value DID_KEY_RE
+. value ENVELOPE_HOST_MARKER
 . value ERROR_CODES
 . value GEOHASH_RE
 . value GLOBAL_ID_RE
@@ -430,6 +431,7 @@
 . value globalIdSchema
 . value grantReceiptSchema
 . value grantRuleSchema
+. value hostSchema
 . value httpUrlSchema
 . value identityReadSchema
 . value identitySchema
@@ -598,6 +600,7 @@
 . value settingValueSchema
 . value signatureSchema
 . value tagsSchema
+. value takesEnvelopeHost
 . value ulidSchema
 . value unlockRuleSchema
 . value unsignedOpEnvelopeSchema

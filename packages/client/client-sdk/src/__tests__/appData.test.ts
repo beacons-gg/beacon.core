@@ -5,13 +5,12 @@
 import { createWallet, sealAppData, verifyOp, appDataRecordHash } from "@beaconsgg/identity";
 import type { OpEnvelope } from "@beaconsgg/protocol-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appDataCalls, appDataHost, type AppDataCalls, type AppDataTransport } from "../appData";
+import { appDataCalls, type AppDataCalls, type AppDataTransport } from "../appData";
 import { fromBase64, toBase64 } from "../base64";
 import { createClient } from "../client";
-import type { ServerEntry } from "../servers";
 import { ApiError, REQUEST_TIMEOUT_MS, RequestTimeoutError, ServerError } from "../transport";
 import { FakeServer, GAME, networkOf } from "./appDataServer";
-import { fetchReturning, LOCKED, platformReply, sent, signDescriptorFor } from "./fixtures";
+import { fetchReturning, LOCKED, platformReply, sent } from "./fixtures";
 
 const wallet = createWallet();
 const { entry } = new FakeServer("a.example");
@@ -33,40 +32,6 @@ describe("base64", () => {
   });
 });
 
-describe("appDataHost", () => {
-  const at = (origin: string, host: string, verified = true): ServerEntry => ({
-    origin,
-    descriptor: signDescriptorFor(host),
-    verified,
-  });
-
-  it("is the server's own name, only when that is the address it is called at", () => {
-    expect(appDataHost(at("https://a.example", "a.example"))).toBe("a.example");
-    expect(appDataHost(at("https://A.example/", "a.example"))).toBe("a.example");
-    expect(appDataHost(at("https://a.example:8443", "a.example:8443"))).toBe("a.example:8443");
-    expect(appDataHost(at("https://evil.example", "a.example"))).toBeNull();
-    expect(appDataHost(at("https://a.example", "a.example", false))).toBeNull();
-    expect(
-      appDataHost({ origin: "https://a.example", descriptor: null, verified: true }),
-    ).toBeNull();
-    const changed = { ...at("https://a.example", "a.example"), keyRefused: true as const };
-    expect(appDataHost(changed)).toBeNull();
-  });
-
-  it("takes a development server at its word", () => {
-    expect(appDataHost(at("http://192.168.1.5:3001", "localhost:3001"))).toBe("localhost:3001");
-  });
-
-  it("believes neither a local server nor a local-looking name about a public one", () => {
-    expect(appDataHost(at("http://192.168.1.5:3001", "a.example"))).toBeNull();
-    expect(appDataHost(at("https://a.example", "localhost:3001"))).toBeNull();
-    for (const host of ["10.evil.example", "127.evil.example", "192.168.evil.example"]) {
-      expect(appDataHost(at(`http://${host}`, "a.example"))).toBeNull();
-      expect(appDataHost(at(`http://${host}`, "localhost:3001"))).toBeNull();
-    }
-  });
-});
-
 describe("the app data calls", () => {
   const ok = { ok: true, saves: [], limits };
 
@@ -84,6 +49,7 @@ describe("the app data calls", () => {
     });
     expect(envs[1]).toMatchObject({ game: "other", params: { names: ["main"] } });
     expect(envs.every((e) => verifyOp(e).ok)).toBe(true);
+    expect(envs.every((e) => e.host === undefined)).toBe(true); // once, in the params
     expect(client.sign(wallet, { op: "x", params: {} }).game).toBe(GAME); // the client's own stays
   });
 

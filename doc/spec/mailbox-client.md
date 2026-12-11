@@ -69,9 +69,9 @@ the signature, `issuedAt` freshness, the blocklist and revocation
 the verified actor DID and the envelope's game. A subscribe that names no game is refused with
 `gameNotAdmitted`.
 
-**The subscribe needs no nonce check.** The room is keyed on the DID the signature proves. A replayed
-or forged subscribe can only rejoin the mailbox of whoever holds the signing key, and the freshness
-window bounds a replay.
+**The subscribe needs no nonce check.** A subscribe changes nothing on the server, and the freshness
+window bounds its use. Like any request without a room, the envelope names its server
+([identity §5.4](identity.md#54-the-server-a-request-is-for)).
 
 **A socket serves one identity at a time.** A subscribe that passes the gate leaves any earlier
 mailbox room before it joins the new one. A subscribe the gate refuses leaves the socket in the room
@@ -89,7 +89,6 @@ The client SDK exposes one function for each op:
 - `fetchMail(server, wallet)` posts `mailbox.fetch` with a fresh nonce on every call. A reused read
   nonce answers `409`, so a captured read can't be replayed.
 - `ackMail(server, wallet, ids)` posts `mailbox.ack` to delete delivered messages.
-- `buildMailboxSubscribe(wallet)` signs the `mailbox.subscribe` envelope for the socket.
 
 Every call signs a new envelope with a fresh ULID nonce.
 
@@ -126,7 +125,7 @@ and they leave the server only volume to police.
 
 ## 8. Client delivery
 
-`subscribeMailbox(host, buildSubscribe, onMail, onReconnect)` opens the `/mailbox` namespace on the
+`subscribeMailbox(server, wallet, onMail, onReconnect)` opens the `/mailbox` namespace on the
 player's own mailbox host:
 
 1. On connect and on every reconnect, the client emits `mailbox:subscribe` with a freshly signed

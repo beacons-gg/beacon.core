@@ -5,6 +5,7 @@ import {
   displayNameSchema,
   gameSlugSchema,
   globalIdSchema,
+  hostSchema,
   isoTimestampSchema,
   latLngSchema,
   signatureSchema,
@@ -17,6 +18,20 @@ import { opaqueItemSchema } from "./item";
 import { reactionKindSchema, reactionTargetSchema } from "./reaction";
 
 /**
+ * The marker a server lists in its descriptor's `capabilities` when it takes the `host` of an
+ * {@link OpEnvelope}: `envelope:host`.
+ *
+ * A server without it refuses an envelope with a `host`. Ask {@link takesEnvelopeHost} rather than
+ * reading the list.
+ */
+export const ENVELOPE_HOST_MARKER = "envelope:host";
+
+/** Whether a server takes an envelope's `host`, from its descriptor's `capabilities`. */
+export function takesEnvelopeHost(capabilities: readonly string[] | undefined): boolean {
+  return (capabilities ?? []).includes(ENVELOPE_HOST_MARKER);
+}
+
+/**
  * Validates an {@link OpEnvelope}, refusing unknown top-level fields.
  *
  * The envelope of beacon.server `doc/spec/room-operation.md` §3. Unknown keys are refused because
@@ -27,6 +42,10 @@ export const opEnvelopeSchema = z
     op: z.string(), // op name (e.g. "add", "take", "contribute", "claim")
     // Named by a room op; omitted by `place`, the scout ops and the capability routes.
     room: globalIdSchema.optional(),
+    // The server the op is for. A room's id already ends in its server's host, so this is for the
+    // ops without a `room`. Optional, since a server from before the field refuses it: a client signs
+    // it only for a server with `ENVELOPE_HOST_MARKER`.
+    host: hostSchema.optional(),
     actor: didKeySchema, // the account — attribution target
     device: didKeySchema, // the signing device key
     auth: deviceAuthorizationSchema, // root-signed authorization of `device` for `actor`
@@ -58,6 +77,9 @@ export const opEnvelopeSchema = z
  *
  * - `op`: the op name, such as `"take"` or `"place"`.
  * - `room`: the target room's id. Absent on `place`, the scout ops and the capability routes.
+ * - `host`: the server the op is for, as its descriptor names it. A server refuses an op for
+ *   another host. The client signs it into each op without a `room`, for a server that takes it
+ *   ({@link takesEnvelopeHost}).
  * - `game`: your game's slug. A server refuses a game write without one.
  * - `nonce`: a fresh ULID per op. Retry a lost request with the same nonce and the server replays
  *   the first result instead of applying the op twice.
